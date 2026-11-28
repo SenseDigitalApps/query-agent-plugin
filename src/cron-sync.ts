@@ -371,7 +371,8 @@ async function assertAuthorizedCronDestination(
 /** Misma política de frecuencia para la herramienta nativa cron/automations usada desde Query. */
 async function nativeCronFrequencyError(params: Record<string, unknown>): Promise<string | undefined> {
   if (params.action === "add") return checkCronFrequency(isRecord(params.job) ? params.job : {});
-  const patch = isRecord(params.patch) ? params.patch : {};
+  // cron usa patch; automations manda el parcial en job.
+  const patch = isRecord(params.patch) ? params.patch : isRecord(params.job) ? params.job : {};
   const jobId = trimmed(params.jobId ?? params.id);
   const jobs = jobId && cronService ? await cronService.list({ includeDisabled: true }).catch(() => []) : [];
   const current = jobs.find((job) => job.id === jobId) as Record<string, unknown> | undefined;
