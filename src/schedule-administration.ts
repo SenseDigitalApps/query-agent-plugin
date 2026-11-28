@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { QueryGatewayCronService } from "./openclaw-compat.js";
+import { checkCronFrequency, mergeCronPatch } from "./cron-frequency-policy.js";
 
 type Job = Record<string, any>;
 export type ScheduleAdminCommand = {
@@ -93,6 +94,8 @@ export class ScheduleAdministration {
       if (currentTarget !== String(command.thread_id) || scheduleRevision(job) !== d.revision) fail("schedule_revision_conflict");
       const desired = { ...job, ...d.patch };
       target(desired, this.accountId);
+      // Core ya validó la frecuencia; se repite aquí para que nadie la salte con un comando directo.
+      if (checkCronFrequency(mergeCronPatch(job, d.patch), job)) fail("schedule_frequency_exceeded");
       if (d.action !== "disable" && (desired.sessionTarget !== "isolated" || desired.sessionKey)) fail("schedule_isolation_required");
       // Native updates merge these objects. Reject destructive replacement before writing.
       for (const field of ["payload", "delivery"]) {

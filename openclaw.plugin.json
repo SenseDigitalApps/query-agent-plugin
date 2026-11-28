@@ -19,10 +19,21 @@
     "properties": {
       "metaAgentIds": {
         "type": "array",
-        "items": {"type": "string", "minLength": 1, "maxLength": 200},
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
         "maxItems": 20,
         "uniqueItems": true,
         "description": "Agentes de OpenClaw que reciben query_meta. Vacío u omitido: ninguno (también acepta QUERY_META_AGENT_IDS)."
+      },
+      "scheduleMaxModelRunsPerDay": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1440,
+        "default": 5,
+        "description": "Máximo de ejecuciones al día de un cron Query que usa modelo (agentTurn/systemEvent sin trigger.script). Lo más frecuente solo puede ser determinista. Omitido: QUERY_SCHEDULE_MAX_MODEL_RUNS_PER_DAY o 5. Mantener igual al valor de Core."
       }
     },
     "additionalProperties": false

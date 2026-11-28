@@ -123,6 +123,14 @@ describe("administrative scheduler adapter", () => {
     const revision = scheduleRevision(job); job.state.lastRunAtMs++;
     expect(scheduleRevision(job)).toBe(revision);
   });
+  it("rejects an administrative edit that raises a model cron above the daily limit", async () => {
+    const result = await adapter.apply(command("edit", { schedule: { kind: "cron", expr: "0 * * * *", tz: "America/Bogota" } }));
+    expect(result).toMatchObject({ applied: false, error_code: "schedule_frequency_exceeded" });
+    expect(service.updateWithPrecondition).not.toHaveBeenCalled();
+    const allowed = await adapter.apply({ ...command("edit", { schedule: { kind: "cron", expr: "0 8,17 * * *" } }),
+      client_msg_id: "aa000000-0000-4000-8000-000000000002" });
+    expect(allowed.applied).toBe(true);
+  });
   it("socket waits for Core applied receipt before syncing the new snapshot", async () => {
     const { QuerySocketMonitor } = await import("./socket.js");
     const monitor = new QuerySocketMonitor({ account: { accountId: "tenant-a", url: "ws://tenant-a/bot/1",

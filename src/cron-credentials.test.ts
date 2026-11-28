@@ -1344,3 +1344,69 @@ describe("arranque del turno de un cron", () => {
     );
   });
 });
+
+describe("política de frecuencia", () => {
+  const delivery = { channel: "query", accountId: "sales", to: "channel:86" };
+  const hourly = { kind: "every", everyMs: 3_600_000 };
+  async function setup(jobs: Array<Record<string, unknown>> = []) {
+    const { api, hooks, tools } = fakeApi();
+    const add = vi.fn();
+    const update = vi.fn();
+    registerQueryCronSync(api as never, vi.fn());
+    await hooks.get("gateway_start")?.({}, { getCron: () => ({ list: vi.fn(async () => jobs), add, update, remove: vi.fn() }) });
+    rememberQuerySession(SESSION, { threadId: ORIGIN_THREAD, accountId: "sales" });
+    rememberExternalContext({ sessionKey: SESSION, senderId: "7", threadId: ORIGIN_THREAD,
+      queryAccountId: "sales", socketUrl: SOCKET, agentToken: "agent-token", clientMsgId: "freq-message",
+      auth: { token: "delegated-creator", expires_in: 900, identity: { id: 7 } } });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ targets: [{ thread_id: "86" }] }) }));
+    const tool = tools[0]({ messageChannel: "query", sessionKey: SESSION, requesterSenderId: "7", agentAccountId: "sales", agentId: "query" });
+    return { hooks, tool, add, update };
+  }
+
+  it("query_cron_manage no crea un cron con modelo cada hora", async () => {
+    const { hooks, tool, add } = await setup();
+    const result = await tool.execute("freq-add", { action: "add", job: {
+      name: "Monitor", schedule: hourly, payload: { kind: "agentTurn", message: "Revisa." }, delivery } });
+    expect(result.details).toMatchObject({ ok: false, error: "query_cron_frequency_exceeded" });
+    expect(result.details.detail).toContain("máximo 5 veces al día");
+    expect(add).not.toHaveBeenCalled();
+    hooks.get("gateway_stop")?.();
+  });
+
+  it("query_cron_manage no sube la frecuencia de un cron existente, ni en lote", async () => {
+    const current = { id: "daily", agentId: "query", enabled: true, sessionTarget: "isolated",
+      schedule: { kind: "cron", expr: "0 8 * * *" }, payload: { kind: "agentTurn", message: "Resumen." }, delivery };
+    const { hooks, tool, update } = await setup([current]);
+    const patch = { schedule: { kind: "cron", expr: "*/15 * * * *" } };
+    const single = await tool.execute("freq-update", { action: "update", job_id: "daily", patch });
+    expect(single.details).toMatchObject({ ok: false, error: "query_cron_frequency_exceeded" });
+    const many = await tool.execute("freq-many", { action: "update_many", jobs: [{ job_id: "daily", patch }] });
+    expect(many.details).toMatchObject({ ok: false, error: "query_cron_frequency_exceeded" });
+    expect(update).not.toHaveBeenCalled();
+    hooks.get("gateway_stop")?.();
+  });
+
+  it.each(["cron", "automations"])("la herramienta nativa %s desde Query respeta la política", async (toolName) => {
+    const current = { id: "native", enabled: true, schedule: { kind: "cron", expr: "0 8 * * *" },
+      payload: { kind: "agentTurn", message: "Resumen." }, delivery };
+    const { hooks } = await setup([current]);
+    const blockedAdd = await hooks.get("before_tool_call")?.({ toolName, params: { action: "add",
+      job: { schedule: hourly, payload: { kind: "agentTurn", message: "x" }, delivery } } }, { sessionKey: SESSION });
+    expect(blockedAdd).toMatchObject({ block: true });
+    expect(blockedAdd.blockReason).toContain("máximo 5 veces al día");
+    const blockedUpdate = await hooks.get("before_tool_call")?.({ toolName, params: { action: "update",
+      jobId: "native", patch: { schedule: hourly } } }, { sessionKey: SESSION });
+    expect(blockedUpdate).toMatchObject({ block: true });
+    const gated = await hooks.get("before_tool_call")?.({ toolName, params: { action: "add",
+      job: { schedule: hourly, payload: { kind: "agentTurn", message: "x" }, trigger: { script: "return {fire:false}" }, delivery } } },
+      { sessionKey: SESSION });
+    expect(gated?.block).not.toBe(true);
+    const command = await hooks.get("before_tool_call")?.({ toolName, params: { action: "add",
+      job: { schedule: hourly, payload: { kind: "command", command: "true" }, delivery } } }, { sessionKey: SESSION });
+    expect(command?.block).not.toBe(true);
+    const cli = await hooks.get("before_tool_call")?.({ toolName: "exec", params: {
+      command: "openclaw automations add --every 1h --message x" } }, { sessionKey: SESSION });
+    expect(cli.block).toBe(true);
+    hooks.get("gateway_stop")?.();
+  });
+});

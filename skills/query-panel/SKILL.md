@@ -109,14 +109,17 @@ resincronizar el mismo ID mediante `query_cron_manage` con `action=update` desde
 del creador. Conserva ID, historial, horario y destino. No recrees el cron ni
 cambies de identidad, cuenta o tenant para hacer desaparecer el error.
 
-Si el usuario pide eliminar o borrar una tarea, identifica su ID exacto con
-`action=list` o `action=get` y usa `action=remove` con `job_id`. Incluye las
-deshabilitadas al buscar: también pueden eliminarse. Si hay varias candidatas,
-aclara cuál quiere borrar. No sustituyas esta petición por desactivar la tarea.
-Para pausar sin borrar, usa `action=update` con `patch: {"enabled": false}`.
-Solo informa que se eliminó cuando la respuesta confirme `ok=true` y
-`removed=true`. Query conserva el historial de auditoría de la baja; la tarea
-desaparece del programador de OpenClaw.
+Para eliminar, identifica el ID exacto con `action=list`/`get` (incluye las
+deshabilitadas) y usa `action=remove` con `job_id`; si hay varias candidatas,
+aclara cuál. No lo sustituyas por desactivar; pausar es `action=update` con
+`patch: {"enabled": false}`. Informa la baja solo con `ok=true` y `removed=true`.
+
+Frecuencia: una tarea con modelo (agentTurn/systemEvent) corre como máximo 5
+veces al día (configurable; `query_cron_frequency_exceeded` trae el límite en
+`detail`). Crear, editar o reactivar por encima se rechaza. Ofrece bajar la
+frecuencia (horas fijas) o hacerla determinista: comando/script sin modelo o
+`trigger.script` que solo despierte al modelo cuando haya algo nuevo. No la
+eludas repartiendo en varias tareas ni con la CLI u otro agente.
 
 ## Cambiar datos mediante las herramientas de Query
 

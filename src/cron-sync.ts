@@ -24,6 +24,12 @@ import {
   type ExternalContext,
 } from "./external-context.js";
 import { queryApiUrl } from "./query-api.js";
+import {
+  checkCronFrequency,
+  configureCronFrequencyPolicy,
+  CronFrequencyError,
+  mergeCronPatch,
+} from "./cron-frequency-policy.js";
 import type { QueryOutboundEvent } from "./types.js";
 import type {
   QueryCronChangedEvent,
@@ -360,6 +366,18 @@ async function assertAuthorizedCronDestination(
   if (!allowed.has(bareThreadId(requested))) {
     throw new Error("query_cron_destination_not_authorized");
   }
+}
+
+/** Misma política de frecuencia para la herramienta nativa cron/automations usada desde Query. */
+async function nativeCronFrequencyError(params: Record<string, unknown>): Promise<string | undefined> {
+  if (params.action === "add") return checkCronFrequency(isRecord(params.job) ? params.job : {});
+  const patch = isRecord(params.patch) ? params.patch : {};
+  const jobId = trimmed(params.jobId ?? params.id);
+  const jobs = jobId && cronService ? await cronService.list({ includeDisabled: true }).catch(() => []) : [];
+  const current = jobs.find((job) => job.id === jobId) as Record<string, unknown> | undefined;
+  if (current) return checkCronFrequency(mergeCronPatch(current, patch), current);
+  // Sin el job actual solo se puede juzgar un patch que traiga horario y payload completos.
+  return isRecord(patch.schedule) && isRecord(patch.payload) ? checkCronFrequency(patch, {}) : undefined;
 }
 
 function cronJobId(value: unknown): string | undefined {
@@ -846,6 +864,7 @@ export function registerQueryCronSync(
     // This short-lived credential is deliberately not put in any human session store.
     return { authorized: true, run_as_user_id: granted.auth.identity.id };
   };
+  configureCronFrequencyPolicy(api.pluginConfig);
   api.on("gateway_start", async (_event, context) => {
     cronService = context.getCron?.() as QueryCronService | undefined;
     await adoptExistingQueryCrons(api);
@@ -930,10 +949,15 @@ export function registerQueryCronSync(
   api.on("before_tool_call", async (event, context) => {
     const session = getQuerySession(context?.sessionKey);
     if (session && event.toolName === "exec" &&
-        /\bopenclaw\s+cron\s+(add|edit)\b/i.test(String(event.params?.command ?? ""))) {
+        /\bopenclaw\s+(cron|automations)\s+(add|edit)\b/i.test(String(event.params?.command ?? ""))) {
       return { block: true, blockReason: "Para crones Query autenticados usa la herramienta nativa cron en modo isolated; la CLI no captura la autorización del creador." };
     }
     if (!isSchedulerTool(event.toolName) || !mutationAction(event.params.action)) return;
+    if (session && ["add", "update"].includes(String(event.params.action))) {
+      // Cualquier cron creado o editado desde Query, aunque entregue a otro canal.
+      const frequencyError = await nativeCronFrequencyError(isRecord(event.params) ? event.params : {});
+      if (frequencyError) return { block: true, blockReason: frequencyError };
+    }
     let pinned;
     const runId = context?.runId ?? event.runId;
     if (runId && session && !session.jobId) {
@@ -1305,6 +1329,9 @@ export function registerQueryCronSync(
                 if (jobs.some((job) => job.id === jobId)) throw new Error("query_cron_not_query_owned");
                 throw new Error("query_cron_not_found");
               }
+              const frequencyError = checkCronFrequency(
+                mergeCronPatch(current as Record<string, unknown>, item.patch), current as Record<string, unknown>);
+              if (frequencyError) throw new CronFrequencyError(frequencyError);
               const delivery = item.patch.delivery ?? current.delivery;
               if (!delivery) throw new Error("query_cron_destination_required");
               await assertAuthorizedCronDestination(actor, delivery);
@@ -1351,6 +1378,8 @@ export function registerQueryCronSync(
           let resultingJob: QueryCronJob | undefined;
 
           if (params.action === "add") {
+            const frequencyError = checkCronFrequency(params.job);
+            if (frequencyError) throw new CronFrequencyError(frequencyError);
             effectiveDelivery = params.job.delivery;
             await assertAuthorizedCronDestination(actor, effectiveDelivery);
             action = "added";
@@ -1386,6 +1415,9 @@ export function registerQueryCronSync(
             if (currentDelivery?.channel !== "query") {
               throw new Error("query_cron_not_query_owned");
             }
+            const frequencyError = checkCronFrequency(
+              mergeCronPatch(current as Record<string, unknown>, params.patch), current as Record<string, unknown>);
+            if (frequencyError) throw new CronFrequencyError(frequencyError);
             effectiveDelivery = params.patch.delivery ?? currentDelivery;
             await assertAuthorizedCronDestination(actor, effectiveDelivery);
             action = "updated";
@@ -1476,6 +1508,7 @@ export function registerQueryCronSync(
             "query_cron_remove_unavailable",
             "query_cron_remove_failed",
             "query_cron_remove_unconfirmed",
+            "query_cron_frequency_exceeded",
             "query_schedule_authorization_missing",
             "query_schedule_authorization_rejected",
             "query_schedule_authorization_unconfirmed",
@@ -1490,6 +1523,7 @@ export function registerQueryCronSync(
           const publicResult = {
             ok: false, error: code,
             ...(code === "query_cron_manage_failed" ? { cause: cause.slice(0, 300) } : {}),
+            ...(error instanceof CronFrequencyError ? { detail: error.detail } : {}),
             ...(removedJobId ? { removed_job_id: removedJobId, removed: true, synchronization_pending: true } : {}),
             ...(error instanceof Error && "authorizationReason" in error
               ? { authorization_reason: error.authorizationReason } : {}),

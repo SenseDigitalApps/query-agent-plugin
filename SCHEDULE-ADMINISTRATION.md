@@ -34,6 +34,28 @@ Core materializa payload/delivery conservando restricciones opcionales existente
 (p. ej. toolsAllow). El plugin rechaza un patch que las elimine implícitamente.
 No cambia run_as: esa autorización solo la persiste Core tras consentimiento y ACK.
 
+## Política de frecuencia (Juli, Telegram19527)
+
+Un cron creado o editado desde Query que usa modelo (`agentTurn`/`systemEvent`)
+no puede correr más de N veces al día; N por defecto es 5. Se aplica en
+`query_cron_manage` (add/update/update_many), en la herramienta nativa
+`cron`/`automations` usada desde una sesión Query, en este adaptador
+(`schedule_frequency_exceeded`) y en Core (`schedule_frequency_exceeded`).
+Lo más frecuente solo se admite determinista: payload `command`, `script` o
+`pluginCommand`, o un `trigger.script` que despierte al modelo solo con `fire:true`.
+Conteo: `every` → ⌈24 h/intervalo⌉; `cron` → segundos×minutos×horas (el día del mes
+o de la semana no cambia cuántas veces corre en un día); `at`/`on-exit` → 1;
+`stream` → 2880 (gate nativo de 30 s); `pacing` sube al mínimo declarado (o 1 min).
+Una expresión que no se puede contar se rechaza si usa modelo. Pausar siempre se
+permite; editar una tarea heredada que ya incumplía se permite si no sube su frecuencia.
+
+Configuración: `plugins.entries.query.config.scheduleMaxModelRunsPerDay` o la
+variable `QUERY_SCHEDULE_MAX_MODEL_RUNS_PER_DAY`; en Core, la variable de mismo
+nombre (setting `QUERY_SCHEDULE_MAX_MODEL_RUNS_PER_DAY`). Mantener ambos iguales.
+Barrido de solo lectura: `npm run build && node scripts/cron-frequency-sweep.mjs`
+(o `--file jobs.json`, `--json`, `--max N`); en Core,
+`manage.py audit_schedule_frequency --schema <tenant>`. Ninguno modifica crones.
+
 ## Validación y despliegue
 
 Usar dependencias ya instaladas y fixtures sintéticos. `npm run check` y `npm run build`
