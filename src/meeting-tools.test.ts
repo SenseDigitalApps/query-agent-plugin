@@ -77,14 +77,15 @@ describe("Query meeting tools", () => {
     expect(JSON.parse(String(options.body))).toMatchObject({summary: "Acordamos la propuesta."});
   });
 
-  it("summary save sends the meeting tasks for the owner's personal board", async () => {
+  it("summary save keeps meeting tasks as candidates until the person chooses", async () => {
     const fetchMock = okFetch({saved: true, personal_task_ids: [5]});
     const personal_tasks = [{title: "Enviar contrato", description: "Versión firmada", due_at: "2026-11-09", minute: "02:05"}];
     await registered("query_meeting_summary_save").execute("call", {thread_id: "42", meeting_id: 7, summary: "Acordamos.", personal_tasks});
     expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({personal_tasks});
     const tool = getToolPluginMetadata(entry)!.tools.find(t => t.name === "query_meeting_summary_save")!;
     expect((tool.parameters.properties as any).personal_tasks.maxItems).toBe(30);
-    expect(tool.description).toContain("Mis tareas");
+    expect(tool.description).toContain("guardar no crea tarjetas");
+    expect(tool.description).toContain("query_personal_tasks create");
   });
 
   it("personal tasks post to the delegated personal board endpoint", async () => {

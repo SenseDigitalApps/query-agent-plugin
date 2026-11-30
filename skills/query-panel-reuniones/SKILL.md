@@ -1,6 +1,6 @@
 ---
 name: query-panel-reuniones
-description: 'Reuniones grabadas por el note taker de Query: buscar una reunión, citar lo acordado y el minuto, resumir y llevar sus tareas a «Mis tareas». Leer junto con query-panel.'
+description: 'Reuniones grabadas por el note taker de Query: buscar una reunión, citar lo acordado y el minuto, resumir y pasar a «Mis tareas» las tareas que la persona elija. Leer junto con query-panel.'
 ---
 
 # query-panel-reuniones
@@ -36,11 +36,16 @@ Cuando Query te pide el resumen de una reunion que termino (mensaje
 
 - Lee la reunion y la transcripcion por partes.
 - Guarda resumen y decisiones con `query_meeting_summary_save`, citando minutos.
-- Las tareas acordadas van en `personal_tasks` de esa misma llamada (title,
-  description, due_at si se dijo, minute): quedan en «Mis tareas» de quien llevo
-  el bot, en el primer estado por hacer, con el minuto y el enlace a la reunion.
-  No piden aprobacion. Repetir el guardado no las duplica (reunion + titulo), asi
-  que conserva el mismo titulo al reintentar. Cuentale a la persona cuales quedaron.
+- Las tareas acordadas van en `tasks` de esa misma llamada (description,
+  assignee, due_date si se dijo, minute): quedan como candidatas en el resumen.
+  Guardar el resumen no crea tarjetas; no uses `personal_tasks` ahi.
+- Escribele a la persona el resumen corto y las tareas candidatas numeradas, con
+  su minuto, y preguntale cuales pasa a «Mis tareas» («1, 3», «todas»,
+  «ninguna»). No crees ninguna antes de que responda.
+- Cuando elija, crea solo esas con `query_personal_tasks` `create` (`link`
+  `/reuniones/<id>`, `origin_label` «Reunión: titulo», el minuto en la
+  descripcion). Repetirla no la duplica (enlace + titulo). Si no elige ninguna
+  o no responde, no crees nada.
 - Solo si la persona lo pide, proponlas ademas al modulo de tareas con
   `query_records_propose_batch` (descubrelo con `query_modules_list` si no te lo
   indican) y pasa sus `action_id` en `proposal_action_ids`.
@@ -53,8 +58,8 @@ turno (en un cron, de su autor); nunca el de otra persona.
 
 - `board` primero para ver estados (columnas) y tarjetas; no adivines ids.
 - `create` cuando la persona pide anotar, recordar o agendar algo para ella, o
-  sale de su propia reunion (pasa `link` `/reuniones/<id>` y el minuto en la
-  descripcion). No pidas aprobacion.
+  elige que una tarea de su reunion pase a su tablero (pasa `link`
+  `/reuniones/<id>` y el minuto en la descripcion). No pidas aprobacion.
 - `move` con `column_name` o `column_id`; `done: true` la marca terminada.
 - `update` y `delete` solo en tarjetas propias (`own`). Las que otros le
   asignaron solo se mueven.
