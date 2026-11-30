@@ -1,6 +1,6 @@
 ---
 name: query-panel-reuniones
-description: 'Reuniones grabadas por el note taker de Query: buscar una reunión, citar lo acordado y el minuto, resumir y pasar a «Mis tareas» las tareas que la persona elija. Leer junto con query-panel.'
+description: 'Reuniones grabadas por el note taker de Query: buscar una reunión, citar lo acordado y el minuto, resumir y llevar hasta 3 tareas a «Mis tareas». Leer junto con query-panel.'
 ---
 
 # query-panel-reuniones
@@ -36,16 +36,18 @@ Cuando Query te pide el resumen de una reunion que termino (mensaje
 
 - Lee la reunion y la transcripcion por partes.
 - Guarda resumen y decisiones con `query_meeting_summary_save`, citando minutos.
-- Las tareas acordadas van en `tasks` de esa misma llamada (description,
-  assignee, due_date si se dijo, minute): quedan como candidatas en el resumen.
-  Guardar el resumen no crea tarjetas; no uses `personal_tasks` ahi.
-- Escribele a la persona el resumen corto y las tareas candidatas numeradas, con
-  su minuto, y preguntale cuales pasa a «Mis tareas» («1, 3», «todas»,
-  «ninguna»). No crees ninguna antes de que responda.
-- Cuando elija, crea solo esas con `query_personal_tasks` `create` (`link`
-  `/reuniones/<id>`, `origin_label` «Reunión: titulo», el minuto en la
-  descripcion). Repetirla no la duplica (enlace + titulo). Si no elige ninguna
-  o no responde, no crees nada.
+- Todas las tareas acordadas van en `tasks` de esa misma llamada (description,
+  assignee, due_date si se dijo, minute): quedan en el resumen.
+- Elige como maximo 3, las mas importantes y accionables para quien llevo el
+  bot, y ponlas ademas en `personal_tasks` (title, description, due_at si se
+  dijo, minute): quedan en «Mis tareas», en «Por revisar», con el minuto y el
+  enlace a la reunion, sin aprobacion. Si ninguna lo amerita, no pongas
+  ninguna. Query no crea mas de 3 por reunion: las demas que mandes quedan
+  marcadas `meeting_limit` en el resumen. Repetir el guardado no duplica
+  (reunion + titulo).
+- Cuentale a la persona cuales quedaron y que las demas siguen en el resumen.
+  Si pide pasar otra, creala con `query_personal_tasks` `create` (`link`
+  `/reuniones/<id>`, minuto en la descripcion); repetirla no la duplica.
 - Solo si la persona lo pide, proponlas ademas al modulo de tareas con
   `query_records_propose_batch` (descubrelo con `query_modules_list` si no te lo
   indican) y pasa sus `action_id` en `proposal_action_ids`.
@@ -58,8 +60,9 @@ turno (en un cron, de su autor); nunca el de otra persona.
 
 - `board` primero para ver estados (columnas) y tarjetas; no adivines ids.
 - `create` cuando la persona pide anotar, recordar o agendar algo para ella, o
-  elige que una tarea de su reunion pase a su tablero (pasa `link`
-  `/reuniones/<id>` y el minuto en la descripcion). No pidas aprobacion.
+  pasar otra tarea de su reunion (pasa `link` `/reuniones/<id>` y el minuto en
+  la descripcion). No pidas aprobacion. Sin estado, va al primero («Por
+  revisar» por defecto).
 - `move` con `column_name` o `column_id`; `done: true` la marca terminada.
 - `update` y `delete` solo en tarjetas propias (`own`). Las que otros le
   asignaron solo se mueven.
