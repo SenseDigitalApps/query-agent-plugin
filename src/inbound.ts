@@ -1,4 +1,5 @@
 import { buildChannelInboundEventContext } from "openclaw/plugin-sdk/channel-inbound";
+import { proactiveSendSummary, takeProactiveSends } from "./proactive-sends.js";
 import {
   onAgentEvent,
   type AgentEventPayload,
@@ -65,6 +66,7 @@ export type QueryDispatchDiagnostics = {
 export const QUERY_DELIVERY_POLICY =
   "[Respuesta y archivos en Query: cierra este turno con contenido visible para la persona: texto, attachments o ambos, incluso si usaste herramientas. " +
   "No uses NO_REPLY ni termines unicamente con llamadas de herramientas. " +
+  "Un mensaje que envias con message a otra persona o canal no es tu respuesta a este turno: cierra diciendo que enviaste y a quien. " +
   "El usuario final esta en otro computador y no puede acceder al sistema de archivos del agente ni del servidor: una ruta local no cuenta como entrega. " +
   "Si generas o modificas cualquier archivo, publicalo en el topic o canal Query actual con query_attachment_send usando su ruta local interna como file_path. " +
   "Llama query_attachment_send directamente para publicar el archivo; nunca muestres file_path ni ninguna ruta local al usuario. " +
@@ -1035,6 +1037,17 @@ export async function dispatchQueryMessage(params: {
         : "";
     const text = deliveredText || streamedFallback;
     const visibleMedia = uniqueNonEmpty(mediaUrls);
+
+    const proactiveSends = takeProactiveSends(runId);
+    if (!text && visibleMedia.length === 0 && proactiveSends.length > 0) {
+      // Envio a otra persona o canal sin respuesta propia: se cuenta lo que
+      // paso de verdad, sin otra corrida del modelo que pueda negarlo.
+      return {
+        text: proactiveSendSummary(proactiveSends),
+        mediaUrls: [],
+        diagnostics: { ...diagnostics, recoveredFromEmptyReply: true },
+      };
+    }
 
     if (
       !text &&

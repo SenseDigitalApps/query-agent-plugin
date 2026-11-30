@@ -17,6 +17,12 @@ import {
   uploadOutboundArtifactToQuery,
 } from "./query-upload.js";
 import {
+  isPersonTarget,
+  isResolvableTarget,
+  resolveQueryOutboundThread,
+} from "./outbound-thread.js";
+import { getQueryRuntime } from "./runtime.js";
+import {
   CHANNEL_ID,
   DEFAULT_ACCOUNT_ID,
   type QueryOutboundEvent,
@@ -136,11 +142,19 @@ export async function sendOutboundEvent(params: {
   deliveryQueueId?: string;
   data?: Record<string, unknown>;
 }) {
-  if (/^(user:|username:|direct:)/i.test(params.to.trim())) {
+  const accountId = params.accountId?.trim() || DEFAULT_ACCOUNT_ID;
+  if (isPersonTarget(params.to)) {
+    // A una persona se le escribe en su hilo con este agente: se pregunta cual
+    // es antes de enviar, para que el aviso quede en la misma conversacion de
+    // la respuesta y para fallar si Query no lo encuentra.
+    const account = await resolveAccountForOutbound(params.cfg, accountId);
+    if (!account) throw new Error("Query outbound account is unavailable.");
+    const thread = await resolveQueryOutboundThread(account, params.to);
+    params = {...params, threadId: thread.threadId};
+  } else if (/^direct:/i.test(params.to.trim())) {
     params = {...params, threadId: params.to.trim()};
   }
   const { sendQueryOutboundEvent } = await import("./socket.js");
-  const accountId = params.accountId?.trim() || DEFAULT_ACCOUNT_ID;
   const rewritten = await rewritePrivateLinksForOutbound(
     params.cfg,
     accountId,
@@ -191,6 +205,54 @@ export async function sendOutboundEvent(params: {
       params.threadId === undefined || params.threadId === null ? params.to : String(params.threadId),
     timestamp: Date.now(),
     meta: { accountId },
+  };
+}
+
+type ResolveThread = typeof resolveQueryOutboundThread;
+type ResolveRoute = (params: {
+  cfg: OpenClawConfig;
+  channel: string;
+  accountId: string;
+  peer: { kind: "direct" | "group"; id: string };
+}) => { sessionKey: string };
+
+/**
+ * Conversacion de OpenClaw donde queda un envio que inicia el agente.
+ *
+ * Sin esto OpenClaw armaba la clave con el destino tal cual (`user:13` ->
+ * `query:direct:13`), distinta de la del hilo por donde entra la respuesta
+ * (`query:direct:149`). Se usa la misma ruta que el inbound: tipo y numero del
+ * hilo de Query.
+ */
+export async function resolveQueryOutboundSessionRoute(
+  params: { cfg: OpenClawConfig; accountId?: string | null; target: string },
+  deps: { resolveThread?: ResolveThread; resolveRoute?: ResolveRoute } = {},
+) {
+  const target = params.target.trim();
+  if (!isResolvableTarget(target)) return null;
+  const accountId = params.accountId?.trim() || DEFAULT_ACCOUNT_ID;
+  const account = await resolveAccountForOutbound(params.cfg as QueryConfig, accountId);
+  if (!account) return null;
+  let thread;
+  try {
+    thread = await (deps.resolveThread ?? resolveQueryOutboundThread)(account, target);
+  } catch {
+    // El envio falla por su lado con el motivo; aqui solo no se inventa ruta.
+    return null;
+  }
+  const kind: "direct" | "group" = thread.threadType === "private" ? "direct" : "group";
+  const peer = { kind, id: thread.threadId };
+  const resolveRoute = deps.resolveRoute ??
+    ((input: Parameters<ResolveRoute>[0]) => getQueryRuntime().channel.routing.resolveAgentRoute(input));
+  const route = resolveRoute({ cfg: params.cfg, channel: CHANNEL_ID, accountId, peer });
+  return {
+    sessionKey: route.sessionKey,
+    baseSessionKey: route.sessionKey,
+    recipientSessionExact: true as const,
+    peer,
+    chatType: kind,
+    from: `query:${thread.threadId}`,
+    to: thread.threadId,
   };
 }
 
@@ -298,6 +360,9 @@ export const queryPlugin: ChannelPlugin<ResolvedQueryAccount> =
             stop: async (monitor) => monitor.stop(),
           });
         },
+      },
+      messaging: {
+        resolveOutboundSessionRoute: (params) => resolveQueryOutboundSessionRoute(params),
       },
     } as ChannelPlugin<ResolvedQueryAccount>),
     threading: { topLevelReplyToMode: "off" },
