@@ -1,4 +1,5 @@
 import { registerQueryFinalOnlyGuard } from "./src/final-only-guard.js";
+import { registerProactiveSendTracker } from "./src/proactive-sends.js";
 import { registerRadarExecContext } from "./src/radar-exec-context.js";
 import { registerQueryProvision } from "./src/agent-provision.js";
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/channel-core";
@@ -20,6 +21,7 @@ export default defineChannelPluginEntry({
   registerFull: (api) => {
     if ("on" in api && typeof api.on === "function") {
       registerQueryFinalOnlyGuard(api);
+      registerProactiveSendTracker(api);
       registerQueryCronSync(api);
       registerQueryGoogleGuard(api);
       registerQueryVoice(api);

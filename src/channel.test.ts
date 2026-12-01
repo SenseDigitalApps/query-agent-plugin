@@ -4,7 +4,8 @@ import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { queryPlugin, sendOutboundEvent, uploadTargetForOutbound } from "./channel.js";
+import { queryPlugin, resolveQueryOutboundSessionRoute, sendOutboundEvent, uploadTargetForOutbound } from "./channel.js";
+import { clearQueryOutboundThreadCache } from "./outbound-thread.js";
 import type { QueryConfig, QueryOutboundEvent } from "./types.js";
 
 vi.mock("./socket.js", () => ({
@@ -41,7 +42,7 @@ describe("uploadTargetForOutbound", () => {
 });
 
 describe("sendOutboundEvent", () => {
-  it.each(['user:7','username:owner','direct:17'])('routes proactive private %s to its recipient instead of the source thread', async to => {
+  const proactive = async (to: string) => {
     const server = new WebSocketServer({port:0});
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('No server');
@@ -52,7 +53,28 @@ describe("sendOutboundEvent", () => {
     });
     expect(uploadTargetForOutbound(to,999)).toBe(to);
     await sendOutboundEvent({cfg:{channels:{query:{accounts:{private:{enabled:true,url:`ws://127.0.0.1:${address.port}/ws/openclaw-agent/8/`,token:'test-token'}}}}} as QueryConfig,accountId:'private',to,threadId:999,text:'Mensaje privado proactivo'});
-    await expect(event).resolves.toMatchObject({role:'assistant',thread_id:to,content:'Mensaje privado proactivo',data:{to,thread_id:to}});
+    return event;
+  };
+  it('routes a proactive direct:<thread> to that thread instead of the source thread', async () => {
+    await expect(proactive('direct:17')).resolves.toMatchObject({role:'assistant',thread_id:'direct:17',content:'Mensaje privado proactivo',data:{to:'direct:17',thread_id:'direct:17'}});
+  });
+  it.each(['user:7','username:owner'])('resolves the private thread of %s before sending', async to => {
+    clearQueryOutboundThreadCache();
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({thread_id: 55, thread_type: 'private'}), {status: 200}));
+    vi.stubGlobal('fetch', fetchMock);
+    cleanupTasks.push(async()=>{vi.unstubAllGlobals();});
+    await expect(proactive(to)).resolves.toMatchObject({thread_id:'55',content:'Mensaje privado proactivo',data:{to,thread_id:'55'}});
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v4\/openclaw-agent\/bots\/8\/threads\/resolve\/$/);
+    expect(init.headers).toMatchObject({'X-Agent-Token':'test-token'});
+    expect(JSON.parse(String(init.body))).toEqual({to});
+  });
+  it('fails instead of reporting sent when Query has no thread for the person', async () => {
+    clearQueryOutboundThreadCache();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({error:'thread_not_resolved'}), {status: 404})));
+    cleanupTasks.push(async()=>{vi.unstubAllGlobals();});
+    await expect(sendOutboundEvent({cfg:{channels:{query:{accounts:{private:{enabled:true,url:'ws://127.0.0.1:9/ws/openclaw-agent/8/',token:'t'}}}}} as QueryConfig,accountId:'private',to:'user:404',text:'x'}))
+      .rejects.toThrow(/query_outbound_target_unresolved.*user:404.*No se envio nada/);
   });
   it("falls back to a direct Query socket when no gateway monitor is active", async () => {
     const server = new WebSocketServer({ port: 0 });
@@ -190,4 +212,28 @@ describe("sendOutboundEvent", () => {
 
 it("declares supported channel reload without changing OpenClaw", () => {
   expect(queryPlugin.reload?.configPrefixes).toEqual(["channels.query"]);
+});
+
+describe("resolveQueryOutboundSessionRoute", () => {
+  const cfg = {channels:{query:{accounts:{luisa:{enabled:true,url:'wss://q.test/ws/openclaw-agent/14/',token:'t'}}}}} as unknown as QueryConfig;
+  const resolveRoute = vi.fn((input: {peer: {kind: string; id: string}}) => ({sessionKey: `agent:luisa:query:${input.peer.kind}:${input.peer.id}`}));
+
+  it("keeps a message to a person in the conversation where the reply arrives", async () => {
+    const resolveThread = vi.fn(async () => ({threadId: '149', threadType: 'private'}));
+    const route = await resolveQueryOutboundSessionRoute({cfg: cfg as never, accountId: 'luisa', target: 'user:13'}, {resolveThread, resolveRoute});
+    expect(route).toMatchObject({sessionKey: 'agent:luisa:query:direct:149', recipientSessionExact: true, peer: {kind: 'direct', id: '149'}, to: '149'});
+    expect(resolveThread).toHaveBeenCalledWith(expect.objectContaining({accountId: 'luisa'}), 'user:13');
+  });
+
+  it("maps shared Query threads to group conversations", async () => {
+    const route = await resolveQueryOutboundSessionRoute({cfg: cfg as never, accountId: 'luisa', target: 'channel:139'},
+      {resolveThread: async () => ({threadId: '139', threadType: 'topic'}), resolveRoute});
+    expect(route?.sessionKey).toBe('agent:luisa:query:group:139');
+  });
+
+  it("does not invent a route for unknown or unresolvable targets", async () => {
+    await expect(resolveQueryOutboundSessionRoute({cfg: cfg as never, accountId: 'luisa', target: 'telegram:5'}, {resolveRoute})).resolves.toBeNull();
+    await expect(resolveQueryOutboundSessionRoute({cfg: cfg as never, accountId: 'luisa', target: 'user:404'},
+      {resolveThread: async () => {throw new Error('nope');}, resolveRoute})).resolves.toBeNull();
+  });
 });
