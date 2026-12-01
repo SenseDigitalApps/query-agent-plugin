@@ -532,6 +532,45 @@ const RESULT_STATUS: Record<string, string> = {
   expired: "caducada",
 };
 
+const FOLLOW_UP_STATE: Record<string, string> = {
+  awaiting_evidence: "esperando evidencia",
+  validating: "validando evidencia",
+  correcting: "corrigiendo evidencia",
+  blocked: "bloqueado",
+};
+
+/**
+ * Seguimientos abiertos de quien escribe. Asi un «ya la subi» se entiende aunque
+ * el aviso no este en la memoria del chat; si la persona cito el aviso, el caso
+ * ya viene en reply_to y no hay que adivinar.
+ */
+export function openFollowUpLines(event: QueryUserMessageEvent): string[] {
+  const cases = event.data?.open_follow_ups ?? [];
+  const quoted = event.data?.reply_to?.followup_case_id;
+  if (!cases.length && !quoted) return [];
+  const lines = cases.map((item) => {
+    const parts = [
+      `Seguimiento abierto: case_id=${item.case_id}`,
+      `proceso=${item.process}`,
+      `estado=${FOLLOW_UP_STATE[item.state] ?? item.state}`,
+    ];
+    if (item.pending) parts.push(`pendiente: ${item.pending}`);
+    if (item.target_date) parts.push(`fecha objetivo: ${item.target_date}`);
+    if (item.reason) parts.push(`motivo: ${item.reason}`);
+    return parts.join("; ");
+  });
+  const which = quoted
+    ? `La persona cito el aviso del seguimiento case_id=${quoted}: su mensaje es sobre ese caso.`
+    : cases.length === 1
+      ? "Si su mensaje habla de ese pendiente, es sobre ese caso."
+      : "Tiene varios seguimientos abiertos: si no es claro a cual se refiere, preguntale antes de registrar nada; no lo asignes al azar.";
+  return [
+    ...lines,
+    `Instruction: ${which} Una respuesta como «ya lo hice» no cierra nada: usa query_followups action=reply o action=check con ese case_id para que Query revise la evidencia, y cuentale el resultado real. ` +
+      "Si Query pide verificar el documento (validating), revisalo tu y registra el resultado con action=verify.",
+  ];
+}
+
 /** Como terminaron (o como van) las propuestas del canal que ya no estan pendientes. */
 export function recentActionResultLines(event: QueryUserMessageEvent): string[] {
   const results = event.data?.recent_action_results ?? [];
@@ -661,6 +700,7 @@ export function bodyForAgent(event: QueryUserMessageEvent): string {
     resolvedActionLine(event),
     ...pendingRecordProposalLines(event),
     ...recentActionResultLines(event),
+    ...openFollowUpLines(event),
     ...audioLines,
     ...imageLines,
     ...documentLines,
