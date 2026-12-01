@@ -22,6 +22,7 @@ import {
   threadsWithDelegatedAuth,
 } from "./delegated-store.js";
 import { queryApiUrl } from "./query-api.js";
+import { DEFAULT_ROWS_LIMIT, MAX_ROWS_LIMIT, shapeRecordResult } from "./record-shape.js";
 import { queryAttachmentForMediaUrl } from "./media.js";
 import {
   isLocalArtifactPath,
@@ -1619,7 +1620,7 @@ export default defineToolPlugin({
       name: "query_records_search",
       label: "Query: buscar registros",
       description:
-        "Busca registros de un modulo. Para cruzar fecha, autor u otros criterios usa filters; para evitar respuestas enormes pide solo columns. author es quien creo el registro y admite username o nombre completo. Conserva field/value para busquedas simples antiguas.",
+        "Busca registros de un modulo. Para cruzar fecha, autor u otros criterios usa filters; para evitar respuestas enormes pide solo columns y no incluyas listas grandes (repeater/tabla) de varios registros: lee esas filas registro por registro con query_record_get y rows_field. author es quien creo el registro y admite username o nombre completo. Conserva field/value para busquedas simples antiguas.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         module: Type.String({ description: "Modulo donde buscar." }),
@@ -2045,19 +2046,32 @@ export default defineToolPlugin({
       name: "query_record_get",
       label: "Query: ver registro",
       description:
-        "Devuelve un registro concreto con todos sus campos, sus etiquetas humanas y el contenido original.",
+        "Devuelve un registro concreto con sus campos, sus etiquetas humanas y el contenido original. Si el registro es grande, la respuesta omite raw y devuelve solo las filas que caben de cada lista (repeater/tabla), con rows_total y next_rows_offset: lee el resto con rows_field y rows_offset hasta que next_rows_offset sea null. Nunca concluyas que faltan filas o datos sin terminar de paginar. Usa fields para traer solo los campos que necesitas.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         module: Type.String({ description: "Modulo al que pertenece el registro." }),
         record_id: Type.Integer({ description: "Id del registro." }),
+        fields: Type.Optional(
+          Type.Array(Type.String(), { description: "Slugs exactos que deben volver; omite los demas." }),
+        ),
+        rows_field: Type.Optional(
+          Type.String({ description: "Slug de un campo lista (repeater/tabla) cuyas filas quieres paginar." }),
+        ),
+        rows_offset: Type.Optional(Type.Integer({ minimum: 0, description: "Primera fila (desde 0); usa next_rows_offset." })),
+        rows_limit: Type.Optional(
+          Type.Integer({ minimum: 1, maximum: MAX_ROWS_LIMIT, description: `Filas por pagina (por defecto ${DEFAULT_ROWS_LIMIT}).` }),
+        ),
       }),
-      execute: async ({ thread_id, module, record_id }, _config, context) =>
-        callQuery(
-          thread_id,
-          `modules/${encodeURIComponent(module)}/records/${record_id}/`,
-          {},
-          "query_record_get",
-          context.api.logger,
+      execute: async ({ thread_id, module, record_id, fields, rows_field, rows_offset, rows_limit }, _config, context) =>
+        shapeRecordResult(
+          await callQuery(
+            thread_id,
+            `modules/${encodeURIComponent(module)}/records/${record_id}/`,
+            {},
+            "query_record_get",
+            context.api.logger,
+          ),
+          { fields, rows_field, rows_offset, rows_limit },
         ),
     }),
     tool({

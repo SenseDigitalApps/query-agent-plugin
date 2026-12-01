@@ -56,7 +56,9 @@ Esta guía tiene las reglas generales. Los temas específicos viven en guías ap
    reportes, filtra y calcula en Query. No descargues decenas de filas para
    sumarlas manualmente. Puede agrupar por fecha, autor u otro campo real.
 5. `query_record_get` — abre un registro concreto cuando necesites todo su
-   detalle.
+   detalle. Si una lista (repeater/tabla) trae `next_rows_offset`, esta
+   incompleta: sigue con `rows_field` y `rows_offset` hasta que sea `null`
+   antes de sacar conclusiones. Con `fields` traes solo lo que necesitas.
 
 Los pasos 1 y 2 son los que te permiten *entender* el sistema. Saltartelos es la
 causa habitual de responder con seguridad algo que no es cierto.
