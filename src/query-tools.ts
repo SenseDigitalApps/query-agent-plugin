@@ -1136,6 +1136,31 @@ export default defineToolPlugin({
     }),
 
     tool({
+      name: "query_followups", label: "Query: seguimientos autónomos",
+      description: "Procesos de seguimiento que este agente administra de inicio a fin (p. ej. soportes PILA de contratistas). El estado vive en Query, no en el chat. " +
+        "Responsable (quien crea el proceso): templates (qué pide cada plantilla), save_process (name, kind, config; devuelve lo que falta), activate y pause (process_id), processes, tick (tu cron lo corre: revisa la fuente, abre y cierra casos y devuelve to_contact y to_verify), list y get. " +
+        "contact (case_id, text): envía tu mensaje al privado de la persona, amarrado al caso; Query agrega la fecha objetivo si falta. Escríbelo personal y empático, con lo pendiente y la fecha objetivo. Solo cuando el caso lo pide (next_action=contact). " +
+        "La persona del caso solo ve los suyos: reply (case_id, text) registra lo que dijo y revisa la evidencia; check (case_id) revisa de nuevo. «Ya lo hice» no cierra: cierra Query cuando la evidencia cumple la regla. " +
+        "verify (case_id, valid, detail, fingerprint=evidence_fingerprint del caso): resultado de tu revisión de un documento que Query no pudo leer; si no es verificable, pide uno que sí lo sea. " +
+        "Enviar un mensaje no es cumplir el objetivo y escalar no detiene el seguimiento.",
+      parameters: Type.Object({
+        thread_id: THREAD_PARAM,
+        action: Type.Union(["templates", "processes", "save_process", "activate", "pause", "tick", "list", "get", "contact", "check", "reply", "verify"].map(value => Type.Literal(value))),
+        process_id: Type.Optional(Type.Integer({minimum: 1})),
+        case_id: Type.Optional(Type.Integer({minimum: 1})),
+        name: Type.Optional(Type.String({maxLength: 200})),
+        kind: Type.Optional(Type.String({maxLength: 60, description: "Plantilla (action=templates las lista)."})),
+        config: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {description: "Configuración del proceso según la plantilla; cadence opcional."})),
+        text: Type.Optional(Type.String({maxLength: 4000})),
+        state: Type.Optional(Type.String({maxLength: 20, description: "list: open (por defecto), all o un estado."})),
+        valid: Type.Optional(Type.Boolean()),
+        detail: Type.Optional(Type.String({maxLength: 1000})),
+        fingerprint: Type.Optional(Type.String({maxLength: 128})),
+      }, {additionalProperties: false}),
+      execute: async ({thread_id, ...params}, _config, context) => postQuery(thread_id, "followups/", {thread_id, ...params}, "query_followups", context.api.logger),
+    }),
+
+    tool({
       name: "query_personal_tasks", label: "Query: Mis tareas (tablero personal)",
       description: "Tablero personal «Mis tareas» de la persona de este turno (en un cron, de su autor); nunca el de otra persona, aunque la conversación la nombre. Las tarjetas son tareas asignadas a ella misma. board trae los estados (columnas) y las tarjetas: las propias (own) y las que otros le asignaron. create crea una tarjeta (title, description, due_at AAAA-MM-DD o ISO, column_id o column_name, link y origin_label opcionales para el origen) sin pedir aprobación cuando la persona lo pide o cuando sale de su propia reunión; por defecto va al primer estado por hacer. update edita title/description/due_at y delete borra, solo de tarjetas propias. move lleva task_id a column_id o column_name; done:true la pasa al primer estado de terminadas (la marca hecha) y sacarla de ahí la reabre. Las asignadas por otros solo se mueven. Para tareas de otras personas o del módulo de tareas usa las propuestas de registros.",
       parameters: Type.Object({thread_id: THREAD_PARAM, action: Type.Union([Type.Literal("board"), Type.Literal("create"), Type.Literal("update"), Type.Literal("move"), Type.Literal("delete")]), task_id: Type.Optional(Type.Integer({minimum:1})), title: Type.Optional(Type.String({minLength:1,maxLength:255})), description: Type.Optional(Type.String({maxLength:10000})), due_at: Type.Optional(Type.Union([Type.String(), Type.Null()], {description: "Fecha límite AAAA-MM-DD o ISO; null la quita."})), column_id: Type.Optional(Type.Integer({minimum:1})), column_name: Type.Optional(Type.String({maxLength:60})), done: Type.Optional(Type.Boolean()), link: Type.Optional(Type.String({maxLength:2000, description: "Enlace al origen (p. ej. /reuniones/12)."})), origin_label: Type.Optional(Type.String({maxLength:255}))}, {additionalProperties:false}),

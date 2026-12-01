@@ -358,6 +358,7 @@
       "query_meeting_transcript",
       "query_meeting_summary_save",
       "query_personal_tasks",
+      "query_followups",
       "query_api_plan_propose",
       "query_api_read",
       "query_account_access",

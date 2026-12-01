@@ -31,6 +31,7 @@ Esta guía tiene las reglas generales. Los temas específicos viven en guías ap
 
 - `query-panel-reportes`: Diseño de HTML con datos de Query y reportes o dashboards en vivo fijados al menú de Query. Leer junto con query-panel antes de crear o publicar cualquier HTML, reporte o dashboard.
 - `query-panel-reuniones`: Reuniones grabadas por el note taker de Query: buscar una reunión, citar lo acordado y el minuto, resumir y llevar sus tareas a «Mis tareas». También el tablero personal «Mis tareas» de la persona del turno (`query_personal_tasks`). Leer junto con query-panel.
+- `query-panel-seguimientos`: Procesos de seguimiento autónomos con `query_followups`: configurar y activar un proceso, correrlo desde un cron, contactar a las personas, revisar evidencia y cerrar por reglas. Leer junto con query-panel.
 - `query-panel-correo`: Conectar, compartir y usar correo SMTP, WorkMail o SES en Query, incluidas campañas y su estado de entrega. Leer junto con query-panel antes de enviar o configurar correo.
 - `query-panel-facturacion`: Facturación electrónica Matias desde Query (query_billing_*): disponibilidad, emisión, documentos y conciliación. Leer junto con query-panel.
 - `query-panel-redes`: LinkedIn (cuenta guardada, varios destinos, automatización), X con Manuela y Meta (Facebook e Instagram) por la conexión de Query. Leer junto con query-panel antes de publicar o medir en redes.

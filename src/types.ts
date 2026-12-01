@@ -259,6 +259,23 @@ export type QueryReplyTo = {
   author?: string;
   preview?: string;
   timestamp?: string;
+  /** El mensaje citado es un aviso de seguimiento: este es su caso. */
+  followup_case_id?: number;
+};
+
+/** Seguimiento abierto de quien escribe con este agente (core_apps.followups). */
+export type QueryOpenFollowUp = {
+  case_id: number;
+  process: string;
+  subject?: string;
+  period?: string;
+  state: string;
+  reason?: string;
+  pending?: string;
+  target_date?: string | null;
+  next_action?: string;
+  contacts?: number;
+  last_contact_at?: string | null;
 };
 
 export type QueryUserMessageEvent = {
@@ -273,6 +290,7 @@ export type QueryUserMessageEvent = {
     resolved_action?: QueryResolvedAction;
     pending_record_proposals?: QueryPendingRecordProposal[];
     recent_action_results?: QueryRecentActionResult[];
+    open_follow_ups?: QueryOpenFollowUp[];
     reply_to?: QueryReplyTo;
     thread_id?: string | number;
     thread_type?: QueryThreadType;
