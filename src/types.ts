@@ -229,6 +229,29 @@ export type QueryPendingRecordProposal = {
   tool?: "query_record_propose" | "query_records_propose_batch" | string;
 };
 
+/** Propuesta del canal que ya no esta pendiente: en curso, terminada o fallida. */
+export type QueryRecentActionResult = {
+  action_id: string;
+  action_type: string;
+  module?: string;
+  module_label?: string;
+  /** queued | running | executed | failed | conflict | cancelled | expired */
+  status: string;
+  intent?: string;
+  label?: string;
+  total?: number | null;
+  processed?: number;
+  created?: number;
+  updated?: number;
+  succeeded?: number;
+  failed?: number;
+  errors?: string[];
+  record_ids?: number[];
+  record_count?: number;
+  message?: string;
+  updated_at?: string | null;
+};
+
 /** Mensaje del hilo al que responde la persona; Query arma autor y extracto. */
 export type QueryReplyTo = {
   id: number;
@@ -249,6 +272,7 @@ export type QueryUserMessageEvent = {
     attachments?: QueryAttachment[];
     resolved_action?: QueryResolvedAction;
     pending_record_proposals?: QueryPendingRecordProposal[];
+    recent_action_results?: QueryRecentActionResult[];
     reply_to?: QueryReplyTo;
     thread_id?: string | number;
     thread_type?: QueryThreadType;

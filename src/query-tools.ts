@@ -2002,7 +2002,7 @@ export default defineToolPlugin({
         module: Type.String(),
         attachment_id: Type.Integer({ minimum: 1, description: "ID del CSV normalizado subido al hilo." }),
         mapping: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()]))),
-        match_by: Type.Optional(Type.String({ description: "Slug del campo (texto o numero, importado en el CSV) que identifica el registro existente a actualizar. Sin el, todo se crea." })),
+        match_by: Type.Optional(Type.String({ description: "Slug del campo (texto o numero, importado en el CSV) que identifica el registro existente a actualizar. Sin el, todo se crea. Usa \"id\" con una columna id del CSV para actualizar exactamente esos registros de Query (solo actualiza: un id que no existe en el modulo es un error, nunca crea). Para aprobar o cambiar un campo en muchos registros ya existentes, este es el camino." })),
         intent: Type.Optional(Type.String({ description: "Objetivo y transformaciones relevantes para quien revisa." })),
       }),
       execute: async ({ thread_id, module, attachment_id, mapping, match_by, intent }, _config, context) =>

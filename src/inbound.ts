@@ -520,6 +520,48 @@ function pendingRecordProposalLines(event: QueryUserMessageEvent): string[] {
   ];
 }
 
+const RESULT_STATUS: Record<string, string> = {
+  queued: "en cola",
+  running: "ejecutandose",
+  executed: "terminada",
+  failed: "fallida",
+  conflict: "en conflicto",
+  cancelled: "descartada",
+  expired: "caducada",
+};
+
+/** Como terminaron (o como van) las propuestas del canal que ya no estan pendientes. */
+export function recentActionResultLines(event: QueryUserMessageEvent): string[] {
+  const results = event.data?.recent_action_results ?? [];
+  if (!results.length) return [];
+  const lines = results.map((item) => {
+    const parts = [
+      `Resultado de propuesta: action_id=${item.action_id}`,
+      `tipo=${item.action_type}`,
+      `modulo=${item.module || item.module_label || "desconocido"}`,
+      `estado=${RESULT_STATUS[item.status] ?? item.status}`,
+    ];
+    if (item.label) parts.push(`accion=${item.label}`);
+    if (item.total) parts.push(`avance=${item.processed ?? 0}/${item.total}`);
+    if (item.created) parts.push(`creados=${item.created}`);
+    if (item.updated) parts.push(`actualizados=${item.updated}`);
+    if (item.succeeded) parts.push(`ejecutados=${item.succeeded}`);
+    if (item.failed) parts.push(`fallidos=${item.failed}`);
+    if (item.record_count) parts.push(`registros=${item.record_count}`);
+    if (item.errors?.length) parts.push(`primeros errores: ${item.errors.join(" / ")}`);
+    if (item.message) parts.push(`motivo: ${item.message}`);
+    if (item.intent?.trim()) parts.push(`intencion: ${item.intent.trim()}`);
+    return parts.join("; ");
+  });
+  return [
+    ...lines,
+    "Instruction: estos son los resultados reales de tus propuestas recientes en este canal, segun Query. " +
+      "Lo terminado ya esta hecho: no lo vuelvas a proponer ni lo recrees. " +
+      "Lo que esta en cola o ejecutandose sigue corriendo: no lo repitas ni digas que fallo; informa el avance y espera. " +
+      "Si algo fallo o quedo con fallidos, explica el motivo con estos datos antes de proponer una correccion",
+  ];
+}
+
 export function bodyForAgent(event: QueryUserMessageEvent): string {
   const rawBody = rawBodyForAgent(event);
   const threadName = event.data?.thread_name || event.thread_id || "desconocido";
@@ -616,6 +658,7 @@ export function bodyForAgent(event: QueryUserMessageEvent): string {
     replyToLine(event),
     resolvedActionLine(event),
     ...pendingRecordProposalLines(event),
+    ...recentActionResultLines(event),
     ...audioLines,
     ...imageLines,
     ...documentLines,

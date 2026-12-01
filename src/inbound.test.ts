@@ -119,6 +119,55 @@ describe("Query inbound body", () => {
     expect(body).toContain("la ejecutara en nombre de esa persona");
   });
 
+  it("tells the agent how its recent proposals ended or how far they are", () => {
+    const body = bodyForAgent({
+      type: "message",
+      role: "user",
+      content: "como va la carga?",
+      client_msg_id: "recent-results",
+      thread_id: "topic-nomina",
+      data: {
+        recent_action_results: [
+          {
+            action_id: "aaaa1111-0000-4000-8000-000000000001",
+            action_type: "csv_import",
+            module: "programacion",
+            status: "running",
+            total: 224,
+            processed: 150,
+            created: 149,
+            failed: 1,
+            errors: ["fila 7: Falta el cargo."],
+          },
+          {
+            action_id: "aaaa1111-0000-4000-8000-000000000002",
+            action_type: "run_manual_action",
+            module: "planes_de_descuento",
+            status: "executed",
+            label: "Procesar deducciones",
+            total: 50,
+            processed: 50,
+            succeeded: 49,
+            failed: 1,
+          },
+        ],
+      },
+    });
+
+    expect(body).toContain(
+      "Resultado de propuesta: action_id=aaaa1111-0000-4000-8000-000000000001; tipo=csv_import; modulo=programacion; estado=ejecutandose; avance=150/224; creados=149; fallidos=1; primeros errores: fila 7: Falta el cargo."
+    );
+    expect(body).toContain("estado=terminada; accion=Procesar deducciones; avance=50/50; ejecutados=49; fallidos=1");
+    expect(body).toContain("Lo terminado ya esta hecho: no lo vuelvas a proponer");
+  });
+
+  it("says nothing about results when there are none", () => {
+    const body = bodyForAgent({
+      type: "message", role: "user", content: "hola", client_msg_id: "no-results", thread_id: "t", data: {},
+    });
+    expect(body).not.toContain("Resultado de propuesta");
+  });
+
   it("tells the agent to revise the same pending proposal card", () => {
     const body = bodyForAgent({
       type: "message",
