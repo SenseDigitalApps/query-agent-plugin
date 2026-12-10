@@ -25,6 +25,14 @@ describe("query_followups", () => {
     expect(Object.keys(tool.parameters.properties as object)).not.toContain("user_id");
   });
 
+  it("offers the generic template and a confirmation tied to the person's own turn", () => {
+    const tool = getToolPluginMetadata(entry)!.tools.find(t => t.name === "query_followups")!;
+    expect(tool.description).toMatch(/seguimiento_registro/);
+    expect(tool.description).toMatch(/confirm \(case_id, version/);
+    expect(tool.description).toMatch(/Nunca confirmes por ella/);
+    expect(Object.keys(tool.parameters.properties as object)).toContain("version");
+  });
+
   it("posts the action to the delegated followups endpoint", async () => {
     const fetchMock = vi.fn(async () => ({ok: true, status: 200, json: async () => ({results: []})}));
     vi.stubGlobal("fetch", fetchMock);

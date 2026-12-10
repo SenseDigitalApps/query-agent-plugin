@@ -1140,15 +1140,17 @@ export default defineToolPlugin({
 
     tool({
       name: "query_followups", label: "Query: seguimientos autónomos",
-      description: "Procesos de seguimiento que este agente administra de inicio a fin (p. ej. soportes PILA de contratistas). El estado vive en Query, no en el chat. " +
+      description: "Procesos de seguimiento que este agente administra de inicio a fin (p. ej. soportes PILA de contratistas o cuentas de cobro). El estado vive en Query, no en el chat. " +
+        "Plantillas: planilla_pila y seguimiento_registro (genérica: un caso por registro de un módulo; se configura con módulo, persona, período, campos obligatorios, sumas que deben cuadrar, archivo, confirmación y campos de cierre, sin código). " +
         "Responsable (quien crea el proceso): templates (qué pide cada plantilla), save_process (name, kind, config; devuelve lo que falta), activate y pause (process_id), processes, tick (tu cron lo corre: revisa la fuente, abre y cierra casos y devuelve to_contact y to_verify), list y get. " +
         "contact (case_id, text): envía tu mensaje al privado de la persona, amarrado al caso; Query agrega la fecha objetivo si falta. Escríbelo personal y empático, con lo pendiente y la fecha objetivo. Solo cuando el caso lo pide (next_action=contact). " +
         "La persona del caso solo ve los suyos: reply (case_id, text) registra lo que dijo y revisa la evidencia; check (case_id) revisa de nuevo. «Ya lo hice» no cierra: cierra Query cuando la evidencia cumple la regla. " +
         "verify (case_id, valid, detail, fingerprint=evidence_fingerprint del caso): resultado de tu revisión de un documento que Query no pudo leer; si no es verificable, pide uno que sí lo sea. " +
+        "confirm (case_id, version=refs.version del caso): solo en el turno de la persona del caso y solo si ella confirma de forma explícita esa versión exacta (documento y valores que le mostraste); queda ligada a su mensaje. Si Query responde version_changed, muéstrale la versión vigente y pide confirmar de nuevo. Nunca confirmes por ella ni desde un cron. " +
         "Enviar un mensaje no es cumplir el objetivo y escalar no detiene el seguimiento.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
-        action: Type.Union(["templates", "processes", "save_process", "activate", "pause", "tick", "list", "get", "contact", "check", "reply", "verify"].map(value => Type.Literal(value))),
+        action: Type.Union(["templates", "processes", "save_process", "activate", "pause", "tick", "list", "get", "contact", "check", "reply", "verify", "confirm"].map(value => Type.Literal(value))),
         process_id: Type.Optional(Type.Integer({minimum: 1})),
         case_id: Type.Optional(Type.Integer({minimum: 1})),
         name: Type.Optional(Type.String({maxLength: 200})),
@@ -1159,6 +1161,7 @@ export default defineToolPlugin({
         valid: Type.Optional(Type.Boolean()),
         detail: Type.Optional(Type.String({maxLength: 1000})),
         fingerprint: Type.Optional(Type.String({maxLength: 128})),
+        version: Type.Optional(Type.String({maxLength: 128, description: "confirm: refs.version del caso que la persona confirma."})),
       }, {additionalProperties: false}),
       execute: async ({thread_id, ...params}, _config, context) => postQuery(thread_id, "followups/", {thread_id, ...params}, "query_followups", context.api.logger),
     }),
