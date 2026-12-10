@@ -249,3 +249,40 @@ orgánico puro.
 
 Nada de esto autoriza gastar: crear, subir presupuesto o activar requiere la decisión explícita del dueño para esa pieza o lote, aunque la configuración lo permita y haya saldo. Los crones solo leen
 salvo `schedule_writes`.
+
+### Meta Ads conectado por OAuth (Zernio, perfil `zernio_ads`)
+
+Otra forma de conectar cuentas publicitarias sin pegar tokens: la persona autoriza en Meta y
+Query guarda la conexión. Hoy pasa por Zernio, un intermediario provisional; la pantalla de Meta
+puede mostrar su nombre. **No reemplaza nada**: las conexiones `meta_ads` con token pegado a
+mano, las HTTP genéricas y sus tareas siguen igual. No migres ninguna sin pedirlo.
+
+- Conectar: en el turno de la persona, en su privado, `query_meta connect_link kind=ads`. Al
+  volver recibes un mensaje con el `connection_id` y las cuentas publicitarias (`act_…`).
+  Reconectar la misma conexión (permisos vencidos, cuentas nuevas): `connect_link kind=ads
+  connection_id=…`; conserva el id, la política y las reglas.
+- Ver: `query_meta assets` → `ads_connections` (estado `active`/`pending`/`revoked`, `reason`,
+  `ad_accounts` con `zernio_account_id`).
+- Operar: `query_api_request action=request` con ese `connection_id` y rutas de Zernio bajo
+  `/api/v1/ads/...` (p. ej. `GET /api/v1/ads/tree?accountId=…`, `GET /api/v1/ads/insights`,
+  `POST /api/v1/ads/create`, `POST /api/v1/ads/boost`, `PUT /api/v1/ads/campaigns/<id>/status`).
+  `accountId` es el `zernio_account_id`; `adAccountId` el `act_…`. Sin llave ni encabezado de
+  autenticación: Query los agrega. Cuerpos en JSON. Solo las cuentas de esa conexión.
+- Reglas: `action=profile_config` (las lee); cambiarlas con `action=propose_config` y `changes`
+  (sin `discover`) y el dueño escribe «confirmo», igual que en `meta_ads`. Por defecto: crear en
+  PAUSED (`require_paused_on_create`), activar apagado (`allow_activation` exige `max_budget` o
+  `ad_account_limits`), borrar (`allow_delete`) y administrar la cuenta (`allow_account_admin`)
+  apagados, crones solo leen (`schedule_writes`). Para releer cuentas el dueño usa
+  `discover_config`.
+- Códigos: `zernio_paused_required`, `zernio_activation_not_allowed`,
+  `zernio_activation_requires_cap`, `zernio_budget_over_limit`, `zernio_delete_not_allowed`,
+  `zernio_account_admin_not_allowed`, `zernio_account_outside_connection`,
+  `zernio_path_not_allowed`, `zernio_json_body_required`, `zernio_schedule_read_only`. De Zernio:
+  `zernio_unavailable` (reintenta más tarde con la misma clave), `zernio_payment_required`
+  (avisa al administrador de Query), `zernio_access_denied` (pide reconectar).
+- Si Meta retira el permiso, Query revoca la conexión y te avisa: no operes, informa y ofrece
+  reconectar. Desconectar: `query_meta disconnect connection_ids=[…]` (dueño, privado) la retira
+  también en Zernio; `revoke_app` no aplica.
+
+Lo mismo que arriba: nada de esto autoriza gastar sin la decisión explícita del dueño para esa
+pieza o lote.
