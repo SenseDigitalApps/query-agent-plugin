@@ -157,7 +157,7 @@ export function registerQueryVoice(api: OpenClawPluginApi): void {
       },
       claimDelegation: (scope, target, claim) => claimDelegation(scope, target, claim, bridgeToken),
       log: message => api.logger.info(message),
-      onCallEnded: info => new Promise<void>(resolve => setTimeout(resolve, 1500)).then(() => (outsideRequest ?? (fn => fn()))(() => summarizeEndedCall(info, {
+      onCallEnded: info => new Promise<void>(resolve => setTimeout(resolve, 1500)).then(() => runOutsideGatewayRequest(outsideRequest, () => summarizeEndedCall(info, {
         runAgent: (ended, prompt) => runCallSummaryAgent(cfg, ended, prompt),
         post: async (ended, text) => {
           const { sendOutboundEvent } = await import("./channel.js");
@@ -195,6 +195,28 @@ export function registerQueryVoice(api: OpenClawPluginApi): void {
   api.registerService({id: "query-voice-gateway", start, stop});
   api.on("gateway_start", start);
   api.on("gateway_stop", stop);
+}
+
+/**
+ * Runs post-call work outside the Talk close request. OpenClaw >= 12.9 exposes
+ * `runInDetachedAsyncContext`; a context snapshot taken at gateway hello can carry
+ * root work that is later released (e.g. after a plugin reload), and every summary
+ * dispatched inside it is refused with GatewayDrainingError. Older hosts keep the
+ * hello snapshot.
+ */
+// Host SDK subpath without shipped typings; the host aliases it at runtime.
+const CONCURRENCY_RUNTIME: string = "openclaw/plugin-sdk/concurrency-runtime";
+export async function runOutsideGatewayRequest<R>(
+  snapshot: (<T>(fn: () => T) => T) | undefined,
+  fn: () => Promise<R>,
+  loadSdk: () => Promise<{runInDetachedAsyncContext?: unknown}> = () => import(CONCURRENCY_RUNTIME) as Promise<{runInDetachedAsyncContext?: unknown}>,
+): Promise<R> {
+  let detached: (<T>(run: () => T) => T) | undefined;
+  try {
+    const sdk = await loadSdk();
+    if (typeof sdk.runInDetachedAsyncContext === "function") detached = sdk.runInDetachedAsyncContext as <T>(run: () => T) => T;
+  } catch { /* host without concurrency-runtime */ }
+  return (detached ?? snapshot ?? (run => run()))(fn);
 }
 
 /** Runs the chat's own agent, without tools, over the call transcript. */
