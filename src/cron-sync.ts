@@ -178,8 +178,40 @@ type QueryCronService = QueryGatewayCronService & {
 };
 
 let cronService: QueryCronService | undefined;
-export function queryScheduleAdministrationService(): QueryGatewayCronService | undefined {
+// El programador se guarda también en un holder del proceso. Si el host vuelve a
+// instanciar el módulo (p. ej. tras un bloqueo largo del hilo principal), la
+// instancia nueva no recibe gateway_start ni service.start y antes quedaba con
+// cronService vacío: query_cron_manage devolvía query_cron_service_unavailable y
+// las ejecuciones programadas perdían su credencial. Ver diagnóstico 2026-12-15.
+type QueryCronHolder = { service?: QueryCronService; getter?: () => unknown };
+const CRON_HOLDER_KEY = Symbol.for("openclaw.query-agent-plugin.cronService");
+const cronHolder: QueryCronHolder =
+  ((globalThis as Record<symbol, unknown>)[CRON_HOLDER_KEY] as QueryCronHolder | undefined) ??
+  ((globalThis as Record<symbol, unknown>)[CRON_HOLDER_KEY] = {} as QueryCronHolder) as QueryCronHolder;
+function rememberCronService(service: QueryCronService | undefined, getter?: () => unknown): void {
+  cronService = service;
+  cronHolder.service = service;
+  if (getter) cronHolder.getter = getter;
+}
+/** Devuelve el programador vigente, recuperándolo del holder del proceso si hace falta. */
+export function currentCronService(): QueryCronService | undefined {
+  if (cronHolder.getter) {
+    try {
+      const fresh = cronHolder.getter() as QueryCronService | undefined;
+      if (fresh) {
+        cronService = fresh;
+        cronHolder.service = fresh;
+        return fresh;
+      }
+    } catch {
+      // Lease revocado o servicio deteniéndose: se intenta con lo último conocido.
+    }
+  }
+  if (!cronService && cronHolder.service) cronService = cronHolder.service;
   return cronService;
+}
+export function queryScheduleAdministrationService(): QueryGatewayCronService | undefined {
+  return currentCronService();
 }
 const pendingCronMutations: PendingCronMutation[] = [];
 const PENDING_MUTATION_TTL_MS = 30_000;
@@ -374,7 +406,7 @@ async function nativeCronFrequencyError(params: Record<string, unknown>): Promis
   // cron usa patch; automations manda el parcial en job.
   const patch = isRecord(params.patch) ? params.patch : isRecord(params.job) ? params.job : {};
   const jobId = trimmed(params.jobId ?? params.id);
-  const jobs = jobId && cronService ? await cronService.list({ includeDisabled: true }).catch(() => []) : [];
+  const jobs = jobId && currentCronService() ? await cronService!.list({ includeDisabled: true }).catch(() => []) : [];
   const current = jobs.find((job) => job.id === jobId) as Record<string, unknown> | undefined;
   if (current) return checkCronFrequency(mergeCronPatch(current, patch), current);
   // Sin el job actual solo se puede juzgar un patch que traiga horario y payload completos.
@@ -529,13 +561,13 @@ export async function cancelQuerySchedules(
   externalIds: string[],
   log?: { info?: (message: string) => void; warn?: (message: string) => void },
 ): Promise<void> {
-  if (!cronService) {
+  if (!currentCronService()) {
     log?.warn?.("Query cannot cancel schedules before the cron service is ready.");
     return;
   }
   for (const externalId of [...new Set(externalIds.filter(Boolean))]) {
     try {
-      await cronService.remove(externalId);
+      await cronService!.remove(externalId);
       syncedCrons.delete(externalId);
       queryCronIds.delete(externalId);
       log?.info?.(`Query cancelled OpenClaw schedule ${externalId}.`);
@@ -555,7 +587,7 @@ export async function probeQuerySchedule(params: {
 }): Promise<{ ok: boolean; checks: Record<string, boolean>; detail: string }> {
   let jobs: Awaited<ReturnType<QueryGatewayCronService["list"]>> = [];
   try {
-    jobs = (await cronService?.list?.({ includeDisabled: true })) ?? [];
+    jobs = (await currentCronService()?.list?.({ includeDisabled: true })) ?? [];
   } catch {
     return {
       ok: false,
@@ -616,7 +648,7 @@ async function currentCronJob(
     | undefined;
   if (announced?.delivery || event.action === "removed") return announced;
   try {
-    const jobs = (await cronService?.list?.({ includeDisabled: true })) ?? [];
+    const jobs = (await currentCronService()?.list?.({ includeDisabled: true })) ?? [];
     return jobs.find(
       (candidate) => String((candidate as { id?: string }).id ?? "") === event.jobId,
     ) as (QueryGatewayCronJob & { delivery?: CronDelivery }) | undefined;
@@ -668,9 +700,9 @@ export async function primeScheduleCredential(
   // surface (the CLI path in 2026.9.4 is one example). Resolve an unknown cron
   // from the scheduler at execution time so a newly-created Query job cannot
   // slip past the gate until the next Gateway restart adopts it.
-  if (!synced && !queryCronIds.has(externalId) && cronService?.list) {
+  if (!synced && !queryCronIds.has(externalId) && currentCronService()?.list) {
     try {
-      const jobs = await cronService.list({ includeDisabled: true });
+      const jobs = await cronService!.list({ includeDisabled: true });
       const job = (jobs ?? []).find(
         (candidate) => String((candidate as { id?: string })?.id ?? "").trim() === externalId,
       ) as (QueryGatewayCronJob & { delivery?: CronDelivery }) | undefined;
@@ -867,7 +899,7 @@ export function registerQueryCronSync(
   };
   configureCronFrequencyPolicy(api.pluginConfig);
   api.on("gateway_start", async (_event, context) => {
-    cronService = context.getCron?.() as QueryCronService | undefined;
+    rememberCronService(context.getCron?.() as QueryCronService | undefined, context.getCron);
     await adoptExistingQueryCrons(api);
   });
   // A plugin-only hot reload does not replay gateway_start; services do start on
@@ -878,17 +910,19 @@ export function registerQueryCronSync(
       const acquired = context?.getCron?.() as QueryCronService | undefined;
       if (!acquired) return;
       const hadService = Boolean(cronService);
-      cronService = acquired;
+      rememberCronService(acquired, context.getCron);
       if (!hadService) await adoptExistingQueryCrons(api);
     },
     stop: () => {},
   });
   api.on("cron_reconciled", (_event, context) => {
     const reconciled = context?.getCron?.() as QueryCronService | undefined;
-    if (reconciled) cronService = reconciled;
+    if (reconciled) rememberCronService(reconciled, context?.getCron);
   });
   api.on("gateway_stop", () => {
     cronService = undefined;
+    cronHolder.service = undefined;
+    cronHolder.getter = undefined;
     syncedCrons.clear();
     queryCronIds.clear();
     cronCompletions.clear();
@@ -1142,7 +1176,8 @@ export function registerQueryCronSync(
         }, { additionalProperties: false }),
       ]),
       execute: async (_toolCallId, rawParams) => {
-        if (!cronService) {
+        const activeCron = currentCronService();
+        if (!activeCron) {
           const result = {
             ok: false,
             error: "query_cron_service_unavailable",
@@ -1152,6 +1187,8 @@ export function registerQueryCronSync(
             details: result,
           };
         }
+        // Programador vigente de este turno (puede venir del holder del proceso).
+        const cronService: QueryCronService = activeCron;
         const params = rawParams as
           | { action: "list"; include_disabled?: boolean }
           | { action: "get"; job_id: string }
