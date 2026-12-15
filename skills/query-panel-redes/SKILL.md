@@ -121,7 +121,31 @@ revoca la cuenta/tarea indicada; no toca otras. No publicar salidas atrasadas
 en masa ni cambiar Instagram/Facebook como efecto secundario.
 
 
-## Meta: Facebook e Instagram por la conexión de Query
+## Meta: conexiones NUEVAS de Facebook e Instagram por Zernio (desde 2026-12-15)
+
+Toda conexión nueva de páginas de Facebook y cuentas de Instagram sale por Zernio (perfil
+`zernio_social`), en las organizaciones con Zernio habilitado. Lo conectado antes con la app
+central de Query (`meta_graph`, sección siguiente) sigue funcionando igual: no lo migres ni lo
+reconectes por Zernio sin que la persona lo pida.
+
+- Conectar (solo en el privado de la persona): `query_meta action=connect_link platform=facebook`
+  (o `platform=instagram`). Aparece la tarjeta «Conectar Facebook» / «Conectar Instagram»; al volver
+  recibes las páginas/cuentas con su `connection_id`. Para sumar Instagram a la misma conexión:
+  `connect_link platform=instagram connection_id=<la de Facebook>`.
+- Ver: `query_meta action=assets` → `social_connections[]` con `accounts` (`id`, `platform`, `name`).
+- Publicar: `query_api_request action=request` con el `connection_id` y `POST /api/v1/posts`:
+  `{"content": "…", "mediaItems": [{"type": "image", "url": "https://…"}], "publishNow": true,
+  "platforms": [{"platform": "instagram", "accountId": "<id de accounts>"}]}`. Programar: `scheduledFor`
+  (ISO) en lugar de `publishNow`. Medios: `POST /api/v1/media/presign` y la URL pública resultante.
+- Métricas: `GET /api/v1/analytics?accountId=…`. Estado de una publicación: `GET /api/v1/posts/<id>`.
+- Límites: solo las cuentas de esa conexión (`zernio_account_outside_connection`), solo
+  `/api/v1/posts`, `/api/v1/media` y `/api/v1/analytics`; cuerpos JSON; sin llave (Query la agrega).
+- Reconexión de una conexión ANTIGUA de la app central: `connect_link provider=meta`. Si la persona
+  no tiene ninguna antigua responde `meta_legacy_reconnect_only`: conecta por Zernio.
+- Las mismas reglas editoriales de abajo aplican: conectar no autoriza publicar ni cambia responsables,
+  aprobaciones ni crones; pasar una tarea a la conexión nueva es una instrucción explícita.
+
+## Meta: Facebook e Instagram por la conexión de Query (app central, conexiones antiguas)
 
 La app central de Query conecta páginas de Facebook y cuentas de Instagram sin
 tokens en el chat, el workspace ni la configuración del agente. El publicador

@@ -29,13 +29,21 @@ it('only connects, lists and disconnects; never takes tokens, URLs or Graph requ
   const tool = getToolPluginMetadata(entry)!.tools.find(t => t.name === 'query_meta')!;
   expect(tool.parameters.additionalProperties).toBe(false);
   expect(Object.keys(tool.parameters.properties!).sort()).toEqual(
-    ['action','client_business_id','connection_id','connection_ids','kind','revoke_app','thread_id']);
+    ['action','client_business_id','connection_id','connection_ids','kind','platform','provider','revoke_app','thread_id']);
   for (const field of ['access_token','appsecret_proof','request','path','url','page_id']) {
     expect(tool.parameters.properties).not.toHaveProperty(field);
   }
   expect(tool.description).toContain('query_api_request');
   expect(tool.description).toContain('NO cambia ninguna tarea');
   expect(tool.description).toContain('sin llamar a Meta');
+});
+
+it('sends new Facebook and Instagram connections through Zernio and keeps the old ones', () => {
+  const tool = getToolPluginMetadata(entry)!.tools.find(t => t.name === 'query_meta')!;
+  for (const text of ['TODA CONEXIÓN NUEVA', 'platform=instagram', 'social_connections', '/api/v1/posts',
+                      'provider=meta', 'meta_legacy_reconnect_only', 'sigue funcionando igual']) {
+    expect(tool.description).toContain(text);
+  }
 });
 
 it('explains Meta Ads by Zernio: own paths, no key, owner confirmation and paused by default', () => {
