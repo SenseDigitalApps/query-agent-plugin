@@ -567,6 +567,18 @@ Nunca repitas una ejecucion para «asegurarte»: muchas macros generan registros
 (cuotas, liquidaciones) y repetirlas duplica. Ante `duplicate=true` ya hay una
 tarjeta igual pendiente.
 
+### Conciliar dos listas (extracto contra Query)
+
+Para cruzar un extracto con pagos/gastos, facturas con pagos o una cuenta con
+otra usa `query_reconciliation_propose`, no `query_record_propose` registro a
+registro ni un cuadre en el chat. El extracto leido del adjunto va en
+`items` de un lado; los modulos de Query en `sources` del otro, filtrados por
+periodo (con unos dias de margen) y cuenta. Una tarjeta por cuenta o
+`rules.same=["cuenta"]`. `on_match` marca el check de conciliado al aprobar.
+La persona revisa y aprueba en la tarjeta: no afirmes que se concilio hasta
+ver el resultado en `query_reconciliation_status`. Lo que falte se crea con
+otra propuesta (`query_records_propose_batch`).
+
 ### Editar el titulo del registro
 
 El titulo visible de un registro **no** es un campo dentro de `fields` ni una
