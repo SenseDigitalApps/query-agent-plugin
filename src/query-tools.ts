@@ -611,7 +611,14 @@ export async function listQueryRecordActionsForThread(
 }
 
 export async function proposeQueryRecordActionForThread(
-  params: { threadId: string; module: string; action: string; recordIds: number[]; intent?: string },
+  params: {
+    threadId: string;
+    module: string;
+    action: string;
+    recordIds: number[];
+    intent?: string;
+    inputs?: Record<string, unknown>;
+  },
   log: QueryToolLog,
 ): Promise<unknown> {
   const recordIds = [...new Set(params.recordIds)];
@@ -621,7 +628,12 @@ export async function proposeQueryRecordActionForThread(
   return postQuery(
     params.threadId,
     `modules/${encodeURIComponent(params.module)}/manual-actions/propose/`,
-    { action: params.action, record_ids: recordIds, ...(params.intent ? { intent: params.intent } : {}) },
+    {
+      action: params.action,
+      record_ids: recordIds,
+      ...(params.intent ? { intent: params.intent } : {}),
+      ...(params.inputs ? { inputs: params.inputs } : {}),
+    },
     "query_record_action_propose",
     log,
   );
@@ -850,6 +862,21 @@ export function queryImportStatusForThread(
     {}, "query_imports_status", log);
 }
 
+
+export function proposeQueryReconciliationForThread(
+  params: { threadId: string; spec: Record<string, unknown> },
+  log: QueryToolLog,
+): Promise<unknown> {
+  return postQuery(params.threadId, "reconciliations/propose/", params.spec, "query_reconciliation_propose", log);
+}
+
+export function queryReconciliationStatusForThread(
+  params: { threadId: string; actionId: string },
+  log: QueryToolLog,
+): Promise<unknown> {
+  return callQuery(params.threadId, `reconciliations/${encodeURIComponent(params.actionId)}/`, {},
+    "query_reconciliation_status", log);
+}
 
 async function postPrivate(threadId: string, params: Record<string, unknown>, name: string, log: QueryToolLog): Promise<unknown> {
   const allowed = new Set(["action", "account_id", "integration", "label", "secret_fields", "operation_id", "document_id", "idempotency_key", "text"]);
@@ -1850,7 +1877,7 @@ export default defineToolPlugin({
       name: "query_record_actions_list",
       label: "Query: botones de accion manual disponibles",
       description:
-        "Lista los botones de accion manual de macro de un modulo (por ejemplo «Procesar deducciones») que la persona del turno puede ejecutar segun su rol, igual que los veria en pantalla. Con record_id dice ademas que datos le faltan a ese registro para cada boton (missing). Usala antes de query_record_action_propose: si el boton no aparece, la persona no tiene permiso para ejecutarlo; explicaselo y no busques otra via.",
+        "Lista los botones de accion manual de macro de un modulo (por ejemplo «Procesar deducciones») que la persona del turno puede ejecutar segun su rol, igual que los veria en pantalla. Con record_id dice ademas que datos le faltan a ese registro para cada boton (missing). asks son los datos que el boton pide en su ventana (slug, label, type, options, required): esos van en inputs de query_record_action_propose. Usala antes de query_record_action_propose: si el boton no aparece, la persona no tiene permiso para ejecutarlo; explicaselo y no busques otra via.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         module: Type.String({ description: "Modulo donde estan los botones." }),
@@ -1863,17 +1890,20 @@ export default defineToolPlugin({
       name: "query_record_action_propose",
       label: "Query: proponer ejecutar un boton de accion manual",
       description:
-        "Unica via para presionar un boton de accion manual de macro (el que la persona ve en el registro, como «Procesar deducciones» o «Liquidar») sobre 1 a 50 registros del mismo modulo. No ejecuta nada: deja una tarjeta en el chat y la macro corre solo cuando una persona la aprueba, con su identidad y sus permisos, por el mismo camino que el boton. Antes consulta query_record_actions_list y usa la etiqueta o el nombre de macro que devuelve; Query rechaza botones que el modulo no declara (action_not_declared), que el rol de la persona no tiene (action_role_denied) o registros a los que les faltan datos (requirements_missing). Si vuelve duplicate=true ya hay una tarjeta igual pendiente: no propongas otra. Despues pide revisar la tarjeta; no afirmes que se ejecuto. Solo status=executed con ok=true en cada registro de results confirma la ejecucion; un resultado queued es un proceso en segundo plano que aun corre: consultalo con query_record_action_status. Nunca repitas una ejecucion ni la reemplaces por otra herramienta, plan de API o edicion de campos.",
+        "Unica via para presionar un boton de accion manual de macro (el que la persona ve en el registro, como «Procesar deducciones» o «Liquidar») sobre 1 a 50 registros del mismo modulo. No ejecuta nada: deja una tarjeta en el chat y la macro corre solo cuando una persona la aprueba, con su identidad y sus permisos, por el mismo camino que el boton. Antes consulta query_record_actions_list y usa la etiqueta o el nombre de macro que devuelve; Query rechaza botones que el modulo no declara (action_not_declared), que el rol de la persona no tiene (action_role_denied) o registros a los que les faltan datos (requirements_missing). Si el boton pide datos (asks en query_record_actions_list, p. ej. «Desde» y «Turnos del cliente» de «Pasar a disponible»), mandalos en inputs de ESTA misma propuesta: se muestran en la tarjeta y se guardan al aprobar, justo antes de la macro. NO propongas esos campos en una tarjeta aparte de cambios (query_record_propose): si se aprueba primero la de ejecutar, la macro corre con datos viejos. Sin inputs Query responde inputs_required con lo que falta; con campos que el boton no pide, inputs_not_asked. Si vuelve duplicate=true ya hay una tarjeta igual pendiente: no propongas otra. Despues pide revisar la tarjeta; no afirmes que se ejecuto. Solo status=executed con ok=true en cada registro de results confirma la ejecucion; un resultado queued es un proceso en segundo plano que aun corre: consultalo con query_record_action_status. Nunca repitas una ejecucion ni la reemplaces por otra herramienta, plan de API o edicion de campos.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         module: Type.String({ description: "Modulo de los registros." }),
         action: Type.String({ description: "Etiqueta del boton o nombre de la macro, tal como lo devuelve query_record_actions_list." }),
         record_ids: Type.Array(Type.Integer(), { minItems: 1, maxItems: 50, description: "Registros donde se ejecuta el boton." }),
         intent: Type.Optional(Type.String({ description: "Por que se propone, en una frase. Lo lee la persona que decide." })),
+        inputs: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
+          description: "Datos que pide el boton ({slug: valor}, los asks de query_record_actions_list), comunes a todos los registros. Fechas AAAA-MM-DD; listas con una de sus options exacta.",
+        })),
       }),
-      execute: async ({ thread_id, module, action, record_ids, intent }, _config, context) =>
+      execute: async ({ thread_id, module, action, record_ids, intent, inputs }, _config, context) =>
         proposeQueryRecordActionForThread(
-          { threadId: thread_id, module, action, recordIds: record_ids, intent },
+          { threadId: thread_id, module, action, recordIds: record_ids, intent, inputs },
           context.api.logger,
         ),
     }),
@@ -2048,6 +2078,95 @@ export default defineToolPlugin({
       parameters: Type.Object({ thread_id: THREAD_PARAM, module: Type.String(), action_id: Type.String() }),
       execute: async ({ thread_id, module, action_id }, _config, context) =>
         queryImportStatusForThread({ threadId: thread_id, module, actionId: action_id }, context.api.logger),
+    }),
+    tool({
+      name: "query_reconciliation_propose",
+      label: "Query: proponer conciliacion",
+      description:
+        "Abre en el chat una tarjeta de conciliacion: dos listas de movimientos lado a lado (un extracto bancario contra pagos/gastos/nomina/traslados de Query, facturas contra pagos, una cuenta contra otra) con las parejas que arma el motor de Query (mismo valor y fechas cercanas, sumas de 2 o 3, varias lineas iguales que suman un registro, valor parecido). La persona revisa, une, separa, acepta y aprueba en la tarjeta; tu no concilias a mano en el chat. Lee el extracto del adjunto y mandalo en left.items (fila, fecha, valor con signo, texto, saldo); los registros de Query van en right.sources con filtros del periodo y de la cuenta. Con varias cuentas, una conciliacion por cuenta, o todas juntas con la dimension cuenta en cada elemento y rules.same=[\"cuenta\"] para que nunca se crucen. Para agrupar mas alla de la fecha declara dims (categoria, cuenta, tercero, centro de costo...) y llenalas con dims de cada elemento, dims de la fuente o reglas categories por texto (4x1000 -> GMF). Si ya sabes parejas seguras (un soporte que cita la fila), mandalas en suggestions. on_match dice que se marca en cada registro al aprobar (p. ej. el check de conciliado y la fila del extracto); sin on_match aprobar solo te devuelve el resultado. summary lleva el cuadre del extracto (opening, credits, debits, closing). Si vuelve duplicate=true ya hay una tarjeta igual pendiente. Despues pide revisarla; no afirmes que se concilio. Al aprobarse veras el resultado en recent_action_results; el detalle (lo que la persona pidio crear, lo que quedo sin pareja, lo que no se pudo marcar) con query_reconciliation_status. Crear los registros que faltan es otra propuesta tuya (query_records_propose_batch).",
+      parameters: Type.Object({
+        thread_id: THREAD_PARAM,
+        title: Type.String({ description: "Nombre corto: cuenta y periodo." }),
+        intent: Type.Optional(Type.String()),
+        left: Type.Object({
+          label: Type.String({ description: "Nombre del lado, p. ej. Extracto o Registros en Query." }),
+          one: Type.Optional(Type.String({ description: "Nombre en singular: linea, registro, factura." })),
+          items: Type.Optional(Type.Array(Type.Object({
+            id: Type.String({ description: "Unico en su lado, sin «:». En un extracto, el numero de fila." }),
+            date: Type.String({ description: "AAAA-MM-DD." }),
+            amount: Type.Number({ description: "Con signo: entradas positivas, salidas negativas." }),
+            text: Type.String(),
+            ref: Type.Optional(Type.String({ description: "Como se cita, p. ej. Fila 12." })),
+            detail: Type.Optional(Type.String()),
+            balance: Type.Optional(Type.Number({ description: "Saldo despues del movimiento, si el extracto lo trae." })),
+            dims: Type.Optional(Type.Record(Type.String(), Type.String())),
+          }), { maxItems: 2000, description: "Movimientos que no estan en Query (los leiste de un adjunto). Solo lectura." })),
+          sources: Type.Optional(Type.Array(Type.Object({
+            module: Type.String(),
+            date: Type.String({ description: "Slug de la fecha." }),
+            amount: Type.Union([Type.String(), Type.Array(Type.String())], { description: "Slug (o slugs, se toma el primero con valor) del valor." }),
+            sign: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(-1)], { description: "-1 si el modulo guarda en positivo algo que es una salida (gastos)." })),
+            text: Type.Optional(Type.Array(Type.String(), { description: "Slugs que forman el texto; por defecto title." })),
+            detail: Type.Optional(Type.Array(Type.String())),
+            kind: Type.Optional(Type.String({ description: "Como se nombra este tipo de registro en la tarjeta." })),
+            filters: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), { description: "Mismos filtros de query_records_query ({field, operator, value}). Acota al periodo con margen de unos dias y a la cuenta." })),
+            dims: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "{dimension: slug}; un relacional usa su etiqueta." })),
+            dims_fixed: Type.Optional(Type.Record(Type.String(), Type.String())),
+            on_match: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "{slug: valor} que se escribe en el registro al aprobar su pareja. Textos con {other.ref}, {other.date}, {other.text}, {other.amount}, {title}, {today}." })),
+          }), { maxItems: 10, description: "Registros de modulos de Query, leidos con los permisos de la persona (hasta 2000 por lado)." })),
+        }),
+        right: Type.Object({
+          label: Type.String({ description: "Nombre del lado, p. ej. Extracto o Registros en Query." }),
+          one: Type.Optional(Type.String({ description: "Nombre en singular: linea, registro, factura." })),
+          items: Type.Optional(Type.Array(Type.Object({
+            id: Type.String({ description: "Unico en su lado, sin «:». En un extracto, el numero de fila." }),
+            date: Type.String({ description: "AAAA-MM-DD." }),
+            amount: Type.Number({ description: "Con signo: entradas positivas, salidas negativas." }),
+            text: Type.String(),
+            ref: Type.Optional(Type.String({ description: "Como se cita, p. ej. Fila 12." })),
+            detail: Type.Optional(Type.String()),
+            balance: Type.Optional(Type.Number({ description: "Saldo despues del movimiento, si el extracto lo trae." })),
+            dims: Type.Optional(Type.Record(Type.String(), Type.String())),
+          }), { maxItems: 2000, description: "Movimientos que no estan en Query (los leiste de un adjunto). Solo lectura." })),
+          sources: Type.Optional(Type.Array(Type.Object({
+            module: Type.String(),
+            date: Type.String({ description: "Slug de la fecha." }),
+            amount: Type.Union([Type.String(), Type.Array(Type.String())], { description: "Slug (o slugs, se toma el primero con valor) del valor." }),
+            sign: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(-1)], { description: "-1 si el modulo guarda en positivo algo que es una salida (gastos)." })),
+            text: Type.Optional(Type.Array(Type.String(), { description: "Slugs que forman el texto; por defecto title." })),
+            detail: Type.Optional(Type.Array(Type.String())),
+            kind: Type.Optional(Type.String({ description: "Como se nombra este tipo de registro en la tarjeta." })),
+            filters: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), { description: "Mismos filtros de query_records_query ({field, operator, value}). Acota al periodo con margen de unos dias y a la cuenta." })),
+            dims: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "{dimension: slug}; un relacional usa su etiqueta." })),
+            dims_fixed: Type.Optional(Type.Record(Type.String(), Type.String())),
+            on_match: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "{slug: valor} que se escribe en el registro al aprobar su pareja. Textos con {other.ref}, {other.date}, {other.text}, {other.amount}, {title}, {today}." })),
+          }), { maxItems: 10, description: "Registros de modulos de Query, leidos con los permisos de la persona (hasta 2000 por lado)." })),
+        }),
+        dims: Type.Optional(Type.Array(Type.Object({ key: Type.String({ description: "minusculas, numeros y _" }), label: Type.String() }), { maxItems: 8, description: "Dimensiones para «Agrupar por», ademas de Fecha y Estado." })),
+        categories: Type.Optional(Type.Array(Type.Object({ dim: Type.String(), value: Type.String(), contains: Type.Array(Type.String()) }), { description: "Llenan una dimension que falta segun el texto. Gana la primera que coincide." })),
+        rules: Type.Optional(Type.Object({
+          days: Type.Optional(Type.Integer({ minimum: 0, maximum: 120, description: "Dias de diferencia permitidos (3)." })),
+          amount: Type.Optional(Type.Number({ minimum: 0, description: "Diferencia de valor que cuenta como igual (1)." })),
+          max_group: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: "Cuantos de un lado pueden sumar uno del otro (3)." })),
+          near_pct: Type.Optional(Type.Number({ minimum: 0, maximum: 50, description: "Valor parecido en % para sugerir (2)." })),
+          same: Type.Optional(Type.Array(Type.String(), { description: "Dimensiones que deben coincidir para emparejar." })),
+          kinds: Type.Optional(Type.Array(Type.Tuple([Type.String(), Type.String()]), { description: "Pares [texto izquierda, texto derecha] que suben la confianza." })),
+          ignore_words: Type.Optional(Type.Array(Type.String())),
+          auto_accept: Type.Optional(Type.Integer({ minimum: 0, maximum: 101, description: "Confianza desde la que una pareja llega aceptada (80)." })),
+        })),
+        summary: Type.Optional(Type.Object({ opening: Type.Optional(Type.Number()), credits: Type.Optional(Type.Number()), debits: Type.Optional(Type.Number()), closing: Type.Optional(Type.Number()) })),
+        suggestions: Type.Optional(Type.Array(Type.Object({ left: Type.Array(Type.String()), right: Type.Array(Type.String({ description: "Ids del lado; un registro de Query es modulo:id." })), why: Type.Optional(Type.String()), confidence: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })) }))),
+      }),
+      execute: async ({ thread_id, ...spec }, _config, context) =>
+        proposeQueryReconciliationForThread({ threadId: thread_id, spec }, context.api.logger),
+    }),
+    tool({
+      name: "query_reconciliation_status",
+      label: "Query: consultar conciliacion",
+      description: "Estado de una conciliacion propuesta: parejas, lo que sigue sin pareja y, ya aprobada, el resultado (parejas aceptadas, registros marcados, los que no se pudieron marcar con su motivo y lo que la persona pidio crear). pending significa que la persona aun la revisa.",
+      parameters: Type.Object({ thread_id: THREAD_PARAM, action_id: Type.String() }),
+      execute: async ({ thread_id, action_id }, _config, context) =>
+        queryReconciliationStatusForThread({ threadId: thread_id, actionId: action_id }, context.api.logger),
     }),
     tool({
       name: "query_record_get",

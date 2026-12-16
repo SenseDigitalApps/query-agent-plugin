@@ -138,6 +138,23 @@ describe("manual record actions", () => {
     expect(JSON.parse(String(options.body))).toEqual({ action: "Procesar deducciones", record_ids: [1, 2], intent: "Generar cuotas" });
   });
 
+  it("sends the values the button asks for in the same proposal", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 201, json: async () => ({ action_id: "a2", status: "pending" }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    await proposeQueryRecordActionForThread(
+      {
+        threadId: "thread-actions", module: "base_operativa_de_personal", action: "Pasar a disponible", recordIds: [17868],
+        inputs: { fecha_cambio_base: "2026-12-01", turnos_cliente_al_pasar: "Se quitan" },
+      },
+      log,
+    );
+    const [, options] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(options.body))).toEqual({
+      action: "Pasar a disponible", record_ids: [17868],
+      inputs: { fecha_cambio_base: "2026-12-01", turnos_cliente_al_pasar: "Se quitan" },
+    });
+  });
+
   it("rejects empty or oversized proposals locally", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);

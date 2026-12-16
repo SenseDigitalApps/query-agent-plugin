@@ -549,7 +549,13 @@ el efecto de la macro ni propongas un plan de API contra `macro-action`.
    no aparece, la persona no tiene permiso: explicaselo y no busques otra ruta.
 2. Propon con la etiqueta o el nombre de macro que devolvio la lista y los
    `record_ids` (1 a 50 del mismo modulo, una sola tarjeta). Escribe `intent`.
-   Proponer no ejecuta nada.
+   Proponer no ejecuta nada. Si el boton pide datos en su ventana (`asks` del
+   listado, p. ej. «Desde» y «Turnos del cliente» de «Pasar a disponible»),
+   mandalos en `inputs` de esa MISMA propuesta ({slug: valor}; fechas
+   AAAA-MM-DD, listas con una de sus `options`). Se muestran en la tarjeta y se
+   guardan al aprobar, justo antes de la macro. No los propongas como cambios
+   de campos en otra tarjeta: si se aprueba primero la de ejecutar, la macro
+   corre con datos viejos.
 3. Una persona aprueba y la macro corre con su identidad y permisos, por el
    mismo camino que el boton. Query revisa otra vez el rol al ejecutar.
 4. Verifica con `query_record_action_status`: solo `status=executed` y
