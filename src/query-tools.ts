@@ -863,6 +863,16 @@ export function queryImportStatusForThread(
 }
 
 
+// El backend espera rules.kinds como pares [izquierda, derecha]; la herramienta los
+// recibe como objetos {left, right} porque algunos proveedores rechazan tuplas en el esquema.
+export function reconciliationSpecForBackend(spec: Record<string, unknown>): Record<string, unknown> {
+  const rules = spec.rules as Record<string, unknown> | undefined;
+  if (!rules || !Array.isArray(rules.kinds)) return spec;
+  const kinds = rules.kinds.map((pair: unknown) =>
+    Array.isArray(pair) ? pair : [String((pair as any)?.left ?? ""), String((pair as any)?.right ?? "")]);
+  return { ...spec, rules: { ...rules, kinds } };
+}
+
 export function proposeQueryReconciliationForThread(
   params: { threadId: string; spec: Record<string, unknown> },
   log: QueryToolLog,
@@ -2150,7 +2160,7 @@ export default defineToolPlugin({
           max_group: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: "Cuantos de un lado pueden sumar uno del otro (3)." })),
           near_pct: Type.Optional(Type.Number({ minimum: 0, maximum: 50, description: "Valor parecido en % para sugerir (2)." })),
           same: Type.Optional(Type.Array(Type.String(), { description: "Dimensiones que deben coincidir para emparejar." })),
-          kinds: Type.Optional(Type.Array(Type.Tuple([Type.String(), Type.String()]), { description: "Pares [texto izquierda, texto derecha] que suben la confianza." })),
+          kinds: Type.Optional(Type.Array(Type.Object({ left: Type.String({ description: "Texto del lado izquierdo." }), right: Type.String({ description: "Texto del lado derecho." }) }), { description: "Pares de textos {left, right} que suben la confianza." })),
           ignore_words: Type.Optional(Type.Array(Type.String())),
           auto_accept: Type.Optional(Type.Integer({ minimum: 0, maximum: 101, description: "Confianza desde la que una pareja llega aceptada (80)." })),
         })),
@@ -2158,7 +2168,7 @@ export default defineToolPlugin({
         suggestions: Type.Optional(Type.Array(Type.Object({ left: Type.Array(Type.String()), right: Type.Array(Type.String({ description: "Ids del lado; un registro de Query es modulo:id." })), why: Type.Optional(Type.String()), confidence: Type.Optional(Type.Integer({ minimum: 0, maximum: 100 })) }))),
       }),
       execute: async ({ thread_id, ...spec }, _config, context) =>
-        proposeQueryReconciliationForThread({ threadId: thread_id, spec }, context.api.logger),
+        proposeQueryReconciliationForThread({ threadId: thread_id, spec: reconciliationSpecForBackend(spec) }, context.api.logger),
     }),
     tool({
       name: "query_reconciliation_status",

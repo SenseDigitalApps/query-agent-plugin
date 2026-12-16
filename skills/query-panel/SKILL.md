@@ -658,34 +658,7 @@ No conviertas automáticamente listas informativas ni mensajes antiguos en pregu
 
 ### OAuth2 genérico para HTTP
 
-Usa `query_api_request connect` con policy no secreta: `auth: "oauth2"`,
-`oauth2: {token_url: "https://proveedor.example/token", client_auth: "client_secret_post"}`
-y `scope` opcional dentro de oauth2. Otros modos: `client_secret_basic` y `none`
-(cliente público). El dueño introduce client_id, client_secret y refresh_token en
-el formulario protegido; jamás en argumentos del agente. Reutiliza connection_id
-si ya existe una cuenta compatible y autorizada en ese contexto. No copies secretos
-de otros agentes, archivos del servidor ni Google Workspace.
-
-La renovación y la rotación se guardan cifradas automáticamente antes de ejecutar
-la solicitud. Esta modalidad NO abre el login OAuth inicial/PKCE: consume un
-refresh_token ya autorizado por el proveedor. No confundir ese requisito inicial
-con pegar tokens de acceso temporales cada hora.
-
-`secret_headers` permite claves adicionales (p.ej. developer-token de Ads);
-`fixed_headers` fija datos NO secretos (p.ej. login-customer-id verificado) que
-no se pueden cambiar en request. Restringe las rutas a la cuenta y operaciones
-solicitadas: POST de planificación no concede mutaciones de campañas.
-
-Ante `oauth2_reconnect_required`, el dueño usa connect con el mismo connection_id,
-policy y `reconnect: true`; el formulario privado sustituye credenciales y conserva
-la conexión. No repetir solicitudes mientras requiera reconexión.
-`oauth2_refresh_unavailable` es un fallo transitorio distinto. No reintentar una
-operación uncertain/running ni una escritura con otra clave. Un HTTP 401 no se
-reenvía automáticamente. Compartir continúa por grants del dueño y contexto real.
-
-Si Core rechaza `unsupported_auth`, falta desplegar ese soporte; no afirmar que
-OAuth2 está operativo por el catálogo local. No afirmar que Google Ads quedó
-conectado hasta comprobar conexión autorizada y consulta real.
+Conexiones HTTP con `auth: "oauth2"` (refresh_token ya autorizado, reconexión, `oauth2_reconnect_required`): ver el anexo `query-panel-conexiones`, sección «OAuth2 genérico para HTTP».
 
 
 ## Motor compartido: descubrir antes de negar una integración
