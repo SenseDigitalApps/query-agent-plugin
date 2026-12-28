@@ -577,7 +577,10 @@ periodo (con unos dias de margen) y cuenta. Una tarjeta por cuenta o
 `rules.same=["cuenta"]`. `on_match` marca el check de conciliado al aprobar.
 La persona revisa y aprueba en la tarjeta: no afirmes que se concilio hasta
 ver el resultado en `query_reconciliation_status`. Lo que falte se crea con
-otra propuesta (`query_records_propose_batch`).
+otra propuesta (`query_records_propose_batch`). Pon `comment_field` en cada
+fuente: el slug real de notas/comentarios (texto, distinto de `on_match`); sin
+el no hay boton Comentar. Si llega `comment_setup`, usa
+`query_reconciliation_comment_field`.
 
 ### Editar el titulo del registro
 

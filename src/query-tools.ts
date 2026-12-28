@@ -880,6 +880,43 @@ export function proposeQueryReconciliationForThread(
   return postQuery(params.threadId, "reconciliations/propose/", params.spec, "query_reconciliation_propose", log);
 }
 
+export async function putQuery(
+  threadId: string,
+  path: string,
+  body: Record<string, unknown>,
+  toolName: string,
+  log: QueryToolLog,
+): Promise<unknown> {
+  const stored = await delegatedAuthForTool(threadId, toolName, log);
+  if (!stored) return noCredential();
+  const response = await fetch(queryApiUrl(stored.socketUrl, path), {
+    method: "PUT",
+    headers: {
+      "X-Query-Delegated-Token": stored.auth.token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: (payload as { error?: string } | undefined)?.error ?? `http_${response.status}`,
+      ...(payload && typeof payload === "object" ? payload : {}),
+    };
+  }
+  return payload;
+}
+
+export function setQueryReconciliationCommentFieldForThread(
+  params: { threadId: string; actionId: string; version: number; module: string; commentField: string },
+  log: QueryToolLog,
+): Promise<unknown> {
+  return putQuery(params.threadId, `reconciliations/${encodeURIComponent(params.actionId)}/comment-field/`,
+    { version: params.version, module: params.module, comment_field: params.commentField },
+    "query_reconciliation_comment_field", log);
+}
+
 export function queryReconciliationStatusForThread(
   params: { threadId: string; actionId: string },
   log: QueryToolLog,
@@ -2093,7 +2130,7 @@ export default defineToolPlugin({
       name: "query_reconciliation_propose",
       label: "Query: proponer conciliacion",
       description:
-        "Abre en el chat una tarjeta de conciliacion: dos listas de movimientos lado a lado (un extracto bancario contra pagos/gastos/nomina/traslados de Query, facturas contra pagos, una cuenta contra otra) con las parejas que arma el motor de Query (mismo valor y fechas cercanas, sumas de 2 o 3, varias lineas iguales que suman un registro, valor parecido). La persona revisa, une, separa, acepta y aprueba en la tarjeta; tu no concilias a mano en el chat. Lee el extracto del adjunto y mandalo en left.items (fila, fecha, valor con signo, texto, saldo); los registros de Query van en right.sources con filtros del periodo y de la cuenta. Con varias cuentas, una conciliacion por cuenta, o todas juntas con la dimension cuenta en cada elemento y rules.same=[\"cuenta\"] para que nunca se crucen. Para agrupar mas alla de la fecha declara dims (categoria, cuenta, tercero, centro de costo...) y llenalas con dims de cada elemento, dims de la fuente o reglas categories por texto (4x1000 -> GMF). Si ya sabes parejas seguras (un soporte que cita la fila), mandalas en suggestions. on_match dice que se marca en cada registro al aprobar (p. ej. el check de conciliado y la fila del extracto); sin on_match aprobar solo te devuelve el resultado. summary lleva el cuadre del extracto (opening, credits, debits, closing). Si vuelve duplicate=true ya hay una tarjeta igual pendiente. Despues pide revisarla; no afirmes que se concilio. Al aprobarse veras el resultado en recent_action_results; el detalle (lo que la persona pidio crear, lo que quedo sin pareja, lo que no se pudo marcar) con query_reconciliation_status. Crear los registros que faltan es otra propuesta tuya (query_records_propose_batch).",
+        "Abre en el chat una tarjeta de conciliacion: dos listas de movimientos lado a lado (un extracto bancario contra pagos/gastos/nomina/traslados de Query, facturas contra pagos, una cuenta contra otra) con las parejas que arma el motor de Query (mismo valor y fechas cercanas, sumas de 2 o 3, varias lineas iguales que suman un registro, valor parecido). La persona revisa, une, separa, acepta y aprueba en la tarjeta; tu no concilias a mano en el chat. Lee el extracto del adjunto y mandalo en left.items (fila, fecha, valor con signo, texto, saldo); los registros de Query van en right.sources con filtros del periodo y de la cuenta. Con varias cuentas, una conciliacion por cuenta, o todas juntas con la dimension cuenta en cada elemento y rules.same=[\"cuenta\"] para que nunca se crucen. Para agrupar mas alla de la fecha declara dims (categoria, cuenta, tercero, centro de costo...) y llenalas con dims de cada elemento, dims de la fuente o reglas categories por texto (4x1000 -> GMF). Si ya sabes parejas seguras (un soporte que cita la fila), mandalas en suggestions. on_match dice que se marca en cada registro al aprobar (p. ej. el check de conciliado y la fila del extracto); sin on_match aprobar solo te devuelve el resultado. summary lleva el cuadre del extracto (opening, credits, debits, closing). Si vuelve duplicate=true ya hay una tarjeta igual pendiente. Despues pide revisarla; no afirmes que se concilio. Al aprobarse veras el resultado en recent_action_results; el detalle (lo que la persona pidio crear, lo que quedo sin pareja, lo que no se pudo marcar) con query_reconciliation_status. Crear los registros que faltan es otra propuesta tuya (query_records_propose_batch). Para que la persona deje notas por registro, pon comment_field en cada fuente con el slug de notas/comentarios que confirmes con query_module_describe; si la respuesta trae comment_setup, esa fuente quedo sin comentarios y se habilita con query_reconciliation_comment_field sin rehacer la tarjeta.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         title: Type.String({ description: "Nombre corto: cuenta y periodo." }),
@@ -2123,6 +2160,7 @@ export default defineToolPlugin({
             dims: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "{dimension: slug}; un relacional usa su etiqueta." })),
             dims_fixed: Type.Optional(Type.Record(Type.String(), Type.String())),
             on_match: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "{slug: valor} que se escribe en el registro al aprobar su pareja. Textos con {other.ref}, {other.date}, {other.text}, {other.amount}, {title}, {today}." })),
+            comment_field: Type.Optional(Type.String({ description: "Slug real del campo de notas/comentarios del modulo (texto o area de texto editable, distinto de los de on_match). Con el, la tarjeta muestra Comentar y al aprobar la nota se anade en una linea nueva al final del campo, tenga o no pareja. Sin el, esa fuente no admite comentarios." })),
           }), { maxItems: 10, description: "Registros de modulos de Query, leidos con los permisos de la persona (hasta 2000 por lado)." })),
         }),
         right: Type.Object({
@@ -2150,6 +2188,7 @@ export default defineToolPlugin({
             dims: Type.Optional(Type.Record(Type.String(), Type.String(), { description: "{dimension: slug}; un relacional usa su etiqueta." })),
             dims_fixed: Type.Optional(Type.Record(Type.String(), Type.String())),
             on_match: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { description: "{slug: valor} que se escribe en el registro al aprobar su pareja. Textos con {other.ref}, {other.date}, {other.text}, {other.amount}, {title}, {today}." })),
+            comment_field: Type.Optional(Type.String({ description: "Slug real del campo de notas/comentarios del modulo (texto o area de texto editable, distinto de los de on_match). Con el, la tarjeta muestra Comentar y al aprobar la nota se anade en una linea nueva al final del campo, tenga o no pareja. Sin el, esa fuente no admite comentarios." })),
           }), { maxItems: 10, description: "Registros de modulos de Query, leidos con los permisos de la persona (hasta 2000 por lado)." })),
         }),
         dims: Type.Optional(Type.Array(Type.Object({ key: Type.String({ description: "minusculas, numeros y _" }), label: Type.String() }), { maxItems: 8, description: "Dimensiones para «Agrupar por», ademas de Fecha y Estado." })),
@@ -2169,6 +2208,20 @@ export default defineToolPlugin({
       }),
       execute: async ({ thread_id, ...spec }, _config, context) =>
         proposeQueryReconciliationForThread({ threadId: thread_id, spec: reconciliationSpecForBackend(spec) }, context.api.logger),
+    }),
+    tool({
+      name: "query_reconciliation_comment_field",
+      label: "Query: habilitar comentarios en conciliacion",
+      description: "Habilita el boton Comentar para un modulo de una tarjeta de conciliacion pendiente, sin rehacer las parejas ni perder lo que la persona ya reviso. Usala cuando query_reconciliation_propose o query_reconciliation_status traigan comment_setup con ese modulo. Primero confirma el slug de notas/comentarios con query_module_describe (texto editable, distinto de on_match) y toma version de comment_setup.version o summary.version del estado. Un destino ya configurado queda fijo (comment_field_already_configured). Con version_conflict vuelve a consultar el estado y reintenta con la version nueva. Solo en el mismo hilo de la tarjeta y mientras siga pendiente.",
+      parameters: Type.Object({
+        thread_id: THREAD_PARAM,
+        action_id: Type.String(),
+        version: Type.Integer({ minimum: 0, description: "Version vigente de la tarjeta." }),
+        module: Type.String({ description: "Nombre del modulo de la fuente, igual que en right/left.sources." }),
+        comment_field: Type.String({ description: "Slug del campo de notas/comentarios." }),
+      }),
+      execute: async ({ thread_id, action_id, version, module, comment_field }, _config, context) =>
+        setQueryReconciliationCommentFieldForThread({ threadId: thread_id, actionId: action_id, version, module, commentField: comment_field }, context.api.logger),
     }),
     tool({
       name: "query_reconciliation_status",

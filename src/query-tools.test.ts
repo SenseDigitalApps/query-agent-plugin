@@ -30,6 +30,8 @@ import {
   listQueryRecordActionsForThread,
   proposeQueryRecordActionForThread,
   queryRecordActionStatusForThread,
+  setQueryReconciliationCommentFieldForThread,
+  reconciliationSpecForBackend,
   RECORD_ASSET_GUIDANCE,
   containsRecordAssetReference,
 } from "./query-tools.js";
@@ -70,6 +72,38 @@ describe("action storage repair", () => {
     const [, options] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(JSON.parse(String(options.body))).toEqual({ operation: "repair", expected_digest: "snapshot" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reconciliation comments", () => {
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  beforeEach(() => {
+    rememberDelegatedAuth("thread-rec", { token: "rec-token", expires_in: 900 }, "wss://query.test/ws/openclaw-agent/8/", "message-rec");
+  });
+  afterEach(() => { vi.unstubAllGlobals(); forgetDelegatedAuth("thread-rec"); });
+
+  it("keeps comment_field on each source when proposing", () => {
+    const spec = { right: { label: "Query", sources: [{ module: "pagos", date: "fecha", amount: "valor", comment_field: "comentarios_del_pago" }] }, rules: { kinds: [{ left: "a", right: "b" }] } };
+    const out = reconciliationSpecForBackend(spec) as any;
+    expect(out.right.sources[0].comment_field).toBe("comentarios_del_pago");
+    expect(out.rules.kinds).toEqual([["a", "b"]]);
+  });
+
+  it("enables comments on a pending card with PUT and the card version", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ module: "pagos", comment_field: "notas", summary: { version: 4 } }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await setQueryReconciliationCommentFieldForThread({ threadId: "thread-rec", actionId: "card-1", version: 3, module: "pagos", commentField: "notas" }, log);
+    expect(result).toMatchObject({ comment_field: "notas" });
+    const [url, options] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://query.test/api/v4/openclaw-agent/reconciliations/card-1/comment-field/");
+    expect(options.method).toBe("PUT");
+    expect(JSON.parse(String(options.body))).toEqual({ version: 3, module: "pagos", comment_field: "notas" });
+  });
+
+  it("returns version conflicts with the current version", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 409, json: async () => ({ error: "version_conflict", version: 5 }) })));
+    expect(await setQueryReconciliationCommentFieldForThread({ threadId: "thread-rec", actionId: "card-1", version: 3, module: "pagos", commentField: "notas" }, log))
+      .toMatchObject({ ok: false, error: "version_conflict", version: 5 });
   });
 });
 
