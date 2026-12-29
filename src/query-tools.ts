@@ -1,5 +1,6 @@
 import { executeX } from "./x-tools.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { voiceContextForTool, withVoiceExecution } from "./voice-execution-context.js";
 import { voiceRuns } from "./voice-run-binding.js";
 import { executeFtp, ftpBridge, runtimeIdentity, safeFtpError } from "./ftp-executor.js";
@@ -161,25 +162,133 @@ export async function postQuery(
         detail: "El backend aun no confirma soporte de assets permanentes; no se envio la propuesta." };
     }
   }
+  const requestId = randomUUID();
   const response = await fetch(queryApiUrl(stored.socketUrl, path), {
     method: "POST",
     headers: {
       "X-Query-Delegated-Token": stored.auth.token,
       "Content-Type": "application/json",
+      "X-Request-ID": requestId,
     },
     body: JSON.stringify(body),
   });
   const payload = await response.json().catch(() => undefined);
   if (!response.ok) {
-    return {
+    const failure = {
       ok: false,
       error:
         (payload as { error?: string } | undefined)?.error ??
         `http_${response.status}`,
       ...(payload && typeof payload === "object" ? payload : {}),
+      http_status: response.status,
+      request_id: requestId,
     };
+    logQueryToolFailure(log, toolName, path, failure);
+    return failure;
   }
   return payload;
+}
+
+/**
+ * Deja rastro de un fallo sin credenciales: herramienta, endpoint de Core,
+ * estado HTTP, codigo de error y el X-Request-ID que viajo en la solicitud.
+ * Nunca registra el token ni el cuerpo de la respuesta.
+ */
+function logQueryToolFailure(
+  log: QueryToolLog,
+  toolName: string,
+  endpoint: string,
+  failure: { error?: unknown; http_status?: unknown; request_id?: unknown; attempts?: unknown; transient?: unknown },
+): void {
+  log.warn?.(
+    `query tool failed tool=${toolName} endpoint=${endpoint.split("?", 1)[0]} ` +
+      `http_status=${String(failure.http_status ?? "none")} error=${String(failure.error ?? "unknown")} ` +
+      `request_id=${String(failure.request_id ?? "none")}` +
+      (failure.attempts !== undefined ? ` attempts=${String(failure.attempts)}` : "") +
+      (failure.transient !== undefined ? ` transient=${String(failure.transient)}` : ""),
+  );
+}
+
+/** Estados HTTP que pueden resolverse solos: vale la pena reintentar una lectura. */
+const TRANSIENT_READ_STATUS = new Set([408, 425, 429, 502, 503, 504]);
+const READ_ATTEMPTS = 3;
+const READ_BACKOFF_MS = [500, 1500];
+const MAX_RETRY_AFTER_MS = 5000;
+
+function retryDelayMs(attempt: number, retryAfter: string | null | undefined): number {
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+  return READ_BACKOFF_MS[Math.min(attempt - 1, READ_BACKOFF_MS.length - 1)] ?? 1500;
+}
+
+/**
+ * query_api_read: solo lectura, asi que reintentar no puede duplicar efectos.
+ * Reintenta unicamente fallos transitorios (red, 408/425/429/502/503/504) y
+ * nunca 400/401/403/404 ni errores de ruta. Las rutas que no son /api/ se
+ * rechazan aqui, sin llamar a Core: por ejemplo los archivos /media/ de un
+ * registro no se leen con esta herramienta.
+ */
+export async function readQueryApiForThread(
+  threadId: string,
+  path: string,
+  log: QueryToolLog,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<unknown> {
+  const normalized = String(path ?? "").trim();
+  const apiPath = normalized.startsWith("/") ? normalized : `/${normalized}`;
+  if (!apiPath.startsWith("/api/")) {
+    const isFile = /^\/(media|static|assets)\//.test(apiPath);
+    return {
+      ok: false,
+      error: "path_not_allowed",
+      path: apiPath,
+      transient: false,
+      detail: isFile
+        ? "Es un archivo de un registro, no una ruta de la API. query_api_read solo lee /api/...; no lo reintentes. Si no tienes otra herramienta que muestre su contenido, informa que no pudiste abrirlo y sigue con lo demas."
+        : "Solo se leen rutas de la API (/api/...). No lo reintentes con la misma ruta.",
+    };
+  }
+  const stored = await delegatedAuthForTool(threadId, "query_api_read", log);
+  if (!stored) return noCredential();
+  let last: Record<string, unknown> = { ok: false, error: "network_error" };
+  for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt += 1) {
+    const requestId = randomUUID();
+    let response: Response;
+    try {
+      response = await fetch(queryApiUrl(stored.socketUrl, "api-read/"), {
+        method: "POST",
+        headers: {
+          "X-Query-Delegated-Token": stored.auth.token,
+          "Content-Type": "application/json",
+          "X-Request-ID": requestId,
+        },
+        body: JSON.stringify({ path: apiPath }),
+      });
+    } catch {
+      last = { ok: false, error: "network_error", path: apiPath, request_id: requestId, attempts: attempt, transient: true };
+      if (attempt < READ_ATTEMPTS) {
+        await sleep(retryDelayMs(attempt, undefined));
+        continue;
+      }
+      break;
+    }
+    const payload = await response.json().catch(() => undefined);
+    if (response.ok) return payload;
+    const transient = TRANSIENT_READ_STATUS.has(response.status);
+    last = {
+      ok: false,
+      error: (payload as { error?: string } | undefined)?.error ?? `http_${response.status}`,
+      ...(payload && typeof payload === "object" ? payload : {}),
+      http_status: response.status,
+      request_id: requestId,
+      attempts: attempt,
+      transient,
+    };
+    if (!transient || attempt >= READ_ATTEMPTS) break;
+    await sleep(retryDelayMs(attempt, response.headers?.get?.("Retry-After")));
+  }
+  logQueryToolFailure(log, "query_api_read", "api-read/", last);
+  return last;
 }
 
 export async function queryDeliveryTargetsForThread(
@@ -1971,7 +2080,7 @@ export default defineToolPlugin({
       name: "query_api_read",
       label: "Query: leer la API",
       description:
-        "Lee cualquier ruta GET de la API de Query del mismo tenant, como la persona del turno y con sus permisos: configuracion de modulos (process_array, vistas, campos), usuarios, roles y permisos, catalogos, etc. Se ejecuta al momento, sin tarjeta ni aprobacion, porque no cambia nada. La respuesta llega sin secretos (llaves, contrasenas y tokens aparecen como \"[oculto]\"). Si es muy grande se recorta (truncated=true): pide menos con filtros o paginacion. Errores: path_not_allowed (ruta cerrada al agente: agentes, credenciales, instalacion, contrasenas o tokens), path_not_found (no existe), permission_denied (la persona no tiene permiso), server_error. Usalo antes de proponer un cambio con query_api_plan_propose para leer el estado real y no reemplazar a ciegas.",
+        "Lee cualquier ruta GET de la API de Query del mismo tenant, como la persona del turno y con sus permisos: configuracion de modulos (process_array, vistas, campos), usuarios, roles y permisos, catalogos, etc. Se ejecuta al momento, sin tarjeta ni aprobacion, porque no cambia nada. La respuesta llega sin secretos (llaves, contrasenas y tokens aparecen como \"[oculto]\"). Si es muy grande se recorta (truncated=true): pide menos con filtros o paginacion. Errores: path_not_allowed (ruta cerrada al agente: agentes, credenciales, instalacion, contrasenas o tokens), path_not_found (no existe), permission_denied (la persona no tiene permiso), server_error. Los errores traen http_status, request_id y transient; los transitorios ya se reintentaron, asi que no repitas la llamada. Los archivos de registros (/media/...) no se leen con esta herramienta. Usalo antes de proponer un cambio con query_api_plan_propose para leer el estado real y no reemplazar a ciegas.",
       parameters: Type.Object({
         thread_id: THREAD_PARAM,
         path: Type.String({
@@ -1980,7 +2089,7 @@ export default defineToolPlugin({
         }),
       }),
       execute: async ({ thread_id, path }, _config, context) =>
-        postQuery(thread_id, "api-read/", { path }, "query_api_read", context.api.logger),
+        readQueryApiForThread(thread_id, path, context.api.logger),
     }),
     tool({
       name: "query_api_plan_propose",

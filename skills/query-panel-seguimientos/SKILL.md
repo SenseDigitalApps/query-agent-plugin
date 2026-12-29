@@ -40,4 +40,6 @@ Cada turno trae sus seguimientos abiertos («Seguimiento abierto: case_id=…»)
 
 - Enviar un mensaje no es cumplir el objetivo. Tú no marcas casos como cumplidos: cierra Query cuando la evidencia cumple la regla.
 - Un error técnico no es incumplimiento: Query lo reintenta.
+- El archivo de un registro (`/media/...`) no se abre con `query_api_read`: solo lee `/api/...`. Si no puedes ver el contenido, no lo inventes ni repitas la lectura: dilo en el resumen.
+- Si una lectura falla después de contactos o verificaciones ya confirmados, igual reporta esas gestiones y explica el bloqueo en una línea. Tras un error de herramienta no respondas `NO_REPLY`: el resumen debe decir qué quedó hecho y qué no.
 - Antes de recordar, Query ya verificó si se cumplió.

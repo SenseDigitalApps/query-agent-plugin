@@ -589,6 +589,7 @@ describe("consultas estructuradas de registros", () => {
     expect(options.headers).toEqual({
       "X-Query-Delegated-Token": "token-registros",
       "Content-Type": "application/json",
+      "X-Request-ID": expect.any(String),
     });
     expect(JSON.parse(String(options.body))).toMatchObject({
       filters: [
